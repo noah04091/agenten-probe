@@ -181,9 +181,13 @@ async function kiAufruf(fetchFn, schluessel, system, user) {
   const r = await abruf(fetchFn, MESSAGES, {
     method: 'POST',
     headers: { 'x-api-key': schluessel, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    // Ohne tools und ohne thinking-Parameter (Vorgabe des Modells). Keine serverseitigen fallbacks: genau ein Aufruf mit
-    // festen Kosten. Denkbloecke in der Antwort werden nicht gepostet.
-    body: JSON.stringify({ model: MODELL, max_tokens: MAX_TOKENS, system, messages: [{ role: 'user', content: user }] }),
+    // Ohne tools. thinking between_tools: ohne den Parameter denkt dieses Modell adaptiv, und die Denk-Tokens zaehlen
+    // gegen max_tokens; disabled lehnt die API ab. Kein output_config, keine serverseitigen fallbacks: genau ein Aufruf
+    // mit festen Kosten. Denkbloecke in der Antwort werden nicht gepostet.
+    body: JSON.stringify({
+      model: MODELL, max_tokens: MAX_TOKENS, thinking: { type: 'between_tools' }, system,
+      messages: [{ role: 'user', content: user }],
+    }),
   }, KI_ZEIT_MS, 'ki-nicht-erreichbar');
   if (!r.ok) throw new Abbruch('ki-status');
   let antwort;

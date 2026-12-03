@@ -56,7 +56,7 @@ const SETTINGS_ENTWURF_BYTES = readFileSync(join(ROOT, 'test', 'fixtures', 'clau
 // B1.3c: nur der Hash von scripts/agent-code-job-bericht.mjs ist neu (bisher 83d9f815a28096183a69fb7ab99de6a6e8fe0bf9815aba07b659c84346bd2f03).
 // B2.1: dazu genau die beiden neuen Eintraege scripts/agent-pruefer-gate.mjs und scripts/agent-pruefer-vorpruefung.mjs.
 // B2.3b-lite: dazu genau der neue Eintrag scripts/agent-ki-bewertung.mjs (bisher ef31c01078f32e03463094f78f6cc9173346785ee9ced99ae692c4fbe297880b).
-const POLICY_SHA256 = '7cbfcc2d5e6ef86123a0589872694e89fc96aee0420b871991c1d474553d80ec';
+const POLICY_SHA256 = '17a400e71834d0351eeb2fceb296fccef858598e3dd1b506d6240330db784eed';
 
 const IST_WINDOWS = process.platform === 'win32';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

@@ -106,9 +106,12 @@ test('Prompt: PR-Daten nur in Datenbloecken der Nutzernachricht, kein Wert aus d
   assert.equal(r.code, 0, r.zeile);
   const ki = kiAufrufe(a.aufrufe)[0];
   const anfrage = JSON.parse(ki.body);
-  assert.deepEqual(Object.keys(anfrage).sort(), ['max_tokens', 'messages', 'model', 'system']);
+  assert.deepEqual(Object.keys(anfrage).sort(), ['max_tokens', 'messages', 'model', 'system', 'thinking']);
   assert.equal(anfrage.model, MODELL);
   assert.equal(anfrage.max_tokens, MAX_TOKENS);
+  assert.deepEqual(anfrage.thinking, { type: 'between_tools' });
+  assert.ok(!('output_config' in anfrage), 'ohne output_config');
+  assert.ok(!('fallbacks' in anfrage), 'ohne fallbacks');
   assert.ok(!('tools' in anfrage) && !('tool_choice' in anfrage), 'ohne tools');
   assert.equal(anfrage.messages.length, 1);
   assert.equal(anfrage.messages[0].role, 'user');
