@@ -14,7 +14,7 @@ const { zeichenzahl } = textModul;
 const { umkehren } = textModul;
 
 test('Export: zeichenzahl und umkehren als Funktionen mit einem Parameter', () => {
-  assert.deepEqual(Object.keys(textModul), ['zeichenzahl', 'umkehren']);
+  assert.deepEqual(Object.keys(textModul), ['zeichenzahl', 'umkehren', 'istPalindrom']);
   assert.strictEqual(typeof umkehren, 'function');
   assert.strictEqual(umkehren.length, 1);
   assert.equal(typeof zeichenzahl, 'function');
@@ -142,6 +142,35 @@ test('umkehren: ungueltige Typen loesen TypeError aus', () => {
     assert.throws(() => umkehren(wert), error => error.constructor === TypeError);
   }
   assert.throws(() => umkehren(), TypeError);
+});
+
+const { istPalindrom } = textModul;
+
+test('istPalindrom: Beispiele', () => {
+  assert.strictEqual(istPalindrom.length, 1);
+  assert.strictEqual(istPalindrom(''), true);
+  assert.strictEqual(istPalindrom('a'), true);
+  assert.strictEqual(istPalindrom('anna'), true);
+  assert.strictEqual(istPalindrom('Anna'), false);
+  assert.strictEqual(istPalindrom('ötö'), true);
+  assert.strictEqual(istPalindrom('😀a😀'), true);
+  assert.strictEqual(istPalindrom('😀a😁'), false);
+  assert.strictEqual(istPalindrom('ab'), false);
+  assert.strictEqual(istPalindrom('a b a'), true);
+  assert.strictEqual(istPalindrom('a ba'), false);
+});
+
+test('istPalindrom: sehr lange Eingaben', () => {
+  assert.strictEqual(istPalindrom('x'.repeat(100_000)), true);
+  assert.strictEqual(istPalindrom('x'.repeat(50_000) + 'y' + 'x'.repeat(49_999)), false);
+  assert.strictEqual(istPalindrom('😀'.repeat(50_000) + 'ä' + '😀'.repeat(50_000)), true);
+});
+
+test('istPalindrom: ungueltige Typen loesen TypeError aus', () => {
+  assert.throws(() => istPalindrom(42), TypeError);
+  assert.throws(() => istPalindrom(), TypeError);
+  assert.throws(() => istPalindrom(null), TypeError);
+  assert.throws(() => istPalindrom(new String('anna')), TypeError);
 });
 
 test('die uebergebene Zeichenkette und der globale Zustand bleiben unveraendert', () => {
