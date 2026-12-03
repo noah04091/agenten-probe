@@ -28,4 +28,22 @@ function umkehren(text) {
   return Array.from(text).reverse().join('');
 }
 
-module.exports = { zeichenzahl, umkehren };
+// Prueft, ob die Codepoint-Folge vorwaerts und rueckwaerts gleich ist. Keine Normalisierung,
+// keine Gross-/Kleinschreibung-Umwandlung, kein Entfernen von Zeichen.
+function istPalindrom(text) {
+  if (typeof text !== 'string') {
+    throw new TypeError('istPalindrom erwartet eine primitive Zeichenkette');
+  }
+
+  const codepoints = Array.from(text);
+
+  for (let i = 0, j = codepoints.length - 1; i < j; i += 1, j -= 1) {
+    if (codepoints[i] !== codepoints[j]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+module.exports = { zeichenzahl, umkehren, istPalindrom };
