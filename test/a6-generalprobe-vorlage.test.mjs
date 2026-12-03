@@ -237,6 +237,10 @@ test('Eigentuemer-Entwurf Policy: gegenueber .github/agent/policy.json nur der H
     assert.ok(!Object.hasOwn(entwurf.skript_hashes, k));
     assert.equal(produktiv.skript_hashes[k], sha256(readFileSync(join(ROOT, k))), `${k} ohne echten Hash in der Policy`);
   }
-  assert.deepEqual(Object.keys(entwurf.skript_hashes), Object.keys(produktiv.skript_hashes).filter(k => k !== BERICHT && !PRUEFER.includes(k)));
+  // B2.3b-lite: dazu genau das Bewertungsskript mit seinem echten Hash.
+  const KI = 'scripts/agent-ki-bewertung.mjs';
+  assert.ok(!Object.hasOwn(entwurf.skript_hashes, KI));
+  assert.equal(produktiv.skript_hashes[KI], sha256(readFileSync(join(ROOT, KI))), `${KI} ohne echten Hash in der Policy`);
+  assert.deepEqual(Object.keys(entwurf.skript_hashes), Object.keys(produktiv.skript_hashes).filter(k => k !== BERICHT && !PRUEFER.includes(k) && k !== KI));
   assert.deepEqual({ ...entwurf, skript_hashes: null }, { ...produktiv, skript_hashes: null });
 });

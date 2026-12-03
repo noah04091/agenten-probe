@@ -1,0 +1,156 @@
+diff --git a/.github/workflows/agent-pruefer-ki.yml b/.github/workflows/agent-pruefer-ki.yml
+index 196164f90d700c94d39ffaa75af4da494fc85f9b..fb642e5403d393ed27c8242f27f59668eee9e65b 100644
+--- a/.github/workflows/agent-pruefer-ki.yml
++++ b/.github/workflows/agent-pruefer-ki.yml
+@@ -1,17 +1,19 @@
+ name: Agent-Pruefer-KI
+ 
+-# B2.3a Freigabeschranke, ohne KI-Aufruf. Ziel .github/workflows/agent-pruefer-ki.yml.
++# B2.3a Freigabeschranke, B2.3b-lite KI-Bewertung. Ziel .github/workflows/agent-pruefer-ki.yml.
+ #
+ # Nach einer erfolgreichen Vorpruefung (Workflow "Agent-Vorpruefung") fragt dieser Workflow Noahs Freigabe an, aber
+-# nur fuer einen fachlich pruefbaren Gegenstand. In B2.3a laeuft nach der Freigabe nur eine Logzeile.
+-# - Job schranke_vorpruefung: kein Environment, nur actions: read und pull-requests: read. Prueft die Einstellungen
+-#   des Environments, den Quelllauf der Vorpruefung, dessen Job und Logzeile, den offenen PR und ob derselbe
+-#   Pruefumfang (PR und Kopf) in irgendeinem Versuch irgendeines Laufs schon freigegeben wurde. Jede Abweichung und
+-#   jede nicht lesbare Antwort: eine Logzeile "keine-anfrage" mit festem Grund, Exitcode 1, keine Freigabeanfrage.
+-# - Job schranke: Environment mit Pflichtpruefer, keine Rechte, kein Token. Schreibt nach der Freigabe genau eine Zeile.
++# nur fuer einen fachlich pruefbaren Gegenstand. Nach der Freigabe bewertet ein KI-Aufruf ohne Werkzeuge den Diff des
++# geprueften PR-Kopfs und schreibt genau einen beratenden Kommentar. Kein Pflichtcheck, der Merge-Schutz bleibt unveraendert.
++# - Job schranke_vorpruefung: kein Environment, nur actions: read, contents: read und pull-requests: read. Prueft die Einstellungen
++#   des Environments, den Quelllauf der Vorpruefung, dessen Job und Logzeile, den offenen PR und ob dieser Kopf am PR
++#   schon bewertet wurde (scripts/agent-ki-bewertung.mjs vorpruefen, Checkout von main). Jede Abweichung und jede nicht
++#   lesbare Antwort: eine Logzeile "keine-anfrage" mit festem Grund, Exitcode 1, keine Freigabeanfrage.
++# - Job schranke: Environment mit Pflichtpruefer, nur Lesen des Inhalts und Schreibrecht fuer Pull Requests. Schreibt nach der Freigabe die Zeile wie in
++#   B2.3a und ruft dann scripts/agent-ki-bewertung.mjs bewerten auf (Schluessel nur in diesem Schritt).
+ #   Er laeuft nur im selben Versuch wie ein bestandener Vorjob (Ausgabe versuch). Wird nur er erneut gestartet, traegt
+ #   der uebernommene Vorjob den alten Versuch, und der Job wird vor der Freigabeanfrage uebersprungen.
+-# Kein Checkout, keine Action, kein Secret, keine Variable. Alle Werte nur ueber env.
++# Checkout nur von main (github.sha), nie vom PR, ohne gespeicherte Zugangsdaten. Keine Variable. Werte nur ueber env.
+ # Notabschaltung: diesen Workflow in GitHub deaktivieren und wartende Freigaben ablehnen (Betriebsdoku Abschnitt 5).
+ 
+ on:
+@@ -58,6 +60,7 @@ jobs:
+     timeout-minutes: 5
+     permissions:
+       actions: read
++      contents: read
+       pull-requests: read
+     outputs:
+       quelle: ${{ steps.pruefung.outputs.quelle }}
+@@ -66,6 +69,11 @@ jobs:
+       kopf: ${{ steps.pruefung.outputs.kopf }}
+       versuch: ${{ steps.pruefung.outputs.versuch }}
+     steps:
++      - name: main auschecken (nur fuer das Bewertungsskript)
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          ref: ${{ github.sha }}
++          persist-credentials: false
+       - name: Environment, Gegenstand und Doppelsperre pruefen
+         id: pruefung
+         env:
+@@ -203,55 +211,21 @@ jobs:
+             and (.head.ref | type == "string" and test("^wp/[1-9][0-9]{0,7}-agent-" + $auftrag + "-1$"))
+           ' "$ordner/pr.json" > /dev/null 2>&1 || stopp pr-herkunft
+ 
+-          # 6. Doppelsperre: jeder Versuch jedes Laufs dieses Workflows, auch die frueheren Versuche des eigenen.
+-          api "$API/actions/workflows/agent-pruefer-ki.yml/runs?per_page=100" "$ordner/laeufe.json" || stopp verlauf-nicht-lesbar
+-          jq -e '(.workflow_runs | type == "array") and (.total_count | type == "number")' "$ordner/laeufe.json" > /dev/null 2>&1 || stopp verlauf-nicht-lesbar
+-          jq -e '.total_count <= 100' "$ordner/laeufe.json" > /dev/null 2>&1 || stopp zu-viele-laeufe
+-          jq -e '.total_count == (.workflow_runs | length)' "$ordner/laeufe.json" > /dev/null 2>&1 || stopp verlauf-unvollstaendig
+-          jq -e --arg ich "$GITHUB_RUN_ID" '[.workflow_runs[] | select((.id | tostring) == $ich)] | length == 1' "$ordner/laeufe.json" > /dev/null 2>&1 || stopp verlauf-widerspruch
+-          jq -e --arg ich "$GITHUB_RUN_ID" '[.workflow_runs[] | select((.id | tostring) != $ich)
+-            | select(.status == "in_progress" or .status == "waiting" or .status == "requested")] | length == 0' "$ordner/laeufe.json" > /dev/null 2>&1 || stopp parallel-lauf
+-          mapfile -t laeufe < <(jq -r '.workflow_runs[] | "\(.id) \(.run_attempt)"' "$ordner/laeufe.json")
+-          schranke_muster='^A6-PRUEFER-SCHRANKE repo noah04091/agenten-probe quelle [1-9][0-9]{0,15}-[1-9][0-9]{0,2} auftrag [1-9][0-9]{0,15} pr ([1-9][0-9]{0,7}) kopf ([0-9a-f]{40}) workflow-sha [0-9a-f]{40} ereignis (workflow_run|workflow_dispatch) freigegeben$'
+-          for eintrag in "${laeufe[@]}"; do
+-            id="${eintrag% *}"
+-            bis="${eintrag#* }"
+-            [[ "$id" =~ ^[1-9][0-9]{0,15}$ && "$bis" =~ ^[1-9][0-9]{0,2}$ ]] || stopp verlauf-widerspruch
+-            hoechst="$bis"
+-            if [[ "$id" == "$GITHUB_RUN_ID" ]]; then bis=$((GITHUB_RUN_ATTEMPT - 1)); hoechst="$GITHUB_RUN_ATTEMPT"; fi
+-            summe=0
+-            : > "$ordner/erfolge-$id"
+-            for ((n = 1; n <= bis; n++)); do
+-              api "$API/actions/runs/$id/attempts/$n" "$ordner/v.json" || stopp verlauf-nicht-lesbar
+-              jq -e 'type == "object"' "$ordner/v.json" > /dev/null 2>&1 || stopp verlauf-nicht-lesbar
+-              jq -e --arg id "$id" --argjson n "$n" '(.id | tostring) == $id and .run_attempt == $n' "$ordner/v.json" > /dev/null 2>&1 || stopp verlauf-widerspruch
+-              api "$API/actions/runs/$id/attempts/$n/jobs?per_page=100" "$ordner/vj.json" || stopp verlauf-nicht-lesbar
+-              jq -e '(.jobs | type == "array") and (.total_count | type == "number")' "$ordner/vj.json" > /dev/null 2>&1 || stopp verlauf-nicht-lesbar
+-              jq -e --argjson n "$n" '.total_count == (.jobs | length) and all(.jobs[]; .run_attempt == $n)' "$ordner/vj.json" > /dev/null 2>&1 || stopp verlauf-widerspruch
+-              summe=$((summe + $(jq '.jobs | length' "$ordner/vj.json")))
+-              mapfile -t erfolge < <(jq -r '.jobs[] | select(.name == "schranke" and .conclusion == "success") | .id' "$ordner/vj.json")
+-              (( ${#erfolge[@]} <= 1 )) || stopp verlauf-widerspruch
+-              for ej in "${erfolge[@]}"; do
+-                [[ "$ej" =~ ^[1-9][0-9]{0,15}$ ]] || stopp verlauf-widerspruch
+-                echo "$ej" >> "$ordner/erfolge-$id"
+-                log_holen "$ej" "$ordner/s.log" || stopp verlauf-nicht-lesbar
+-                ! zu_gross "$ordner/s.log" || stopp verlauf-nicht-lesbar
+-                mapfile -t sz < <(kandidaten "$ordner/s.log" A6-PRUEFER-SCHRANKE)
+-                [[ "${#sz[@]}" == 1 && "${sz[0]}" =~ $schranke_muster ]] || stopp verlauf-widerspruch
+-                if [[ "${BASH_REMATCH[1]}" == "$PR" && "${BASH_REMATCH[2]}" == "$KOPF" ]]; then stopp bereits-freigegeben; fi
+-              done
+-            done
+-            # Gegenprobe ueber filter=all: alle Jobs aller Versuche; jeder frueher erfolgreiche Schrankenjob muss oben
+-            # gelesen worden sein, die Zahl der Jobs der geprueften Versuche muss stimmen.
+-            api "$API/actions/runs/$id/jobs?filter=all&per_page=100" "$ordner/alle.json" || stopp verlauf-nicht-lesbar
+-            jq -e '(.jobs | type == "array") and (.total_count | type == "number")' "$ordner/alle.json" > /dev/null 2>&1 || stopp verlauf-nicht-lesbar
+-            jq -e --argjson bis "$bis" --argjson hoechst "$hoechst" --argjson summe "$summe" --rawfile gelesen "$ordner/erfolge-$id" '
+-              .total_count == (.jobs | length)
+-              and all(.jobs[]; (.run_attempt | type == "number") and .run_attempt >= 1 and .run_attempt <= $hoechst)
+-              and ([.jobs[] | select(.run_attempt <= $bis)] | length) == $summe
+-              and ([.jobs[] | select(.name == "schranke" and .conclusion == "success") | .id | tostring] - ($gelesen | split("\n") | map(select(. != ""))) | length) == 0
+-            ' "$ordner/alle.json" > /dev/null 2>&1 || stopp verlauf-widerspruch
+-          done
++          # 6. Doppelsperre: hat dieser Kopf am PR schon eine Bewertung (Kommentar von github-actions[bot], erste Zeile
++          #    "A6-KI-BEWERTUNG kopf <kopf>")? Skript aus dem Checkout von main, nur lesend, genau ein Wort auf stdout.
++          bewertung=0
++          A6_KI_PR="$PR" A6_KI_KOPF="$KOPF" node scripts/agent-ki-bewertung.mjs vorpruefen > "$ordner/bewertung.txt" 2> "$ordner/bewertung.err" || bewertung=$?
++          antwort="$(head -c 64 -- "$ordner/bewertung.txt")"
++          if [[ "$bewertung" == 0 ]]; then
++            [[ "$antwort" == frei ]] || stopp bewertung-unklar
++          else
++            case "$antwort" in
++              bereits-bewertet) stopp bereits-bewertet ;;
++              kommentare-nicht-lesbar) stopp kommentare-nicht-lesbar ;;
++              zu-viele-kommentare) stopp zu-viele-kommentare ;;
++              *) stopp bewertung-unklar ;;
++            esac
++          fi
+ 
+           {
+             echo "quelle=$QUELLE"
+@@ -279,10 +253,12 @@ jobs:
+       needs.schranke_vorpruefung.result == 'success' &&
+       needs.schranke_vorpruefung.outputs.versuch == format('{0}', github.run_attempt)
+     runs-on: ubuntu-24.04
+-    timeout-minutes: 2
++    timeout-minutes: 5
+     environment:
+       name: claude-pruefer
+-    permissions: {}
++    permissions:
++      contents: read
++      pull-requests: write
+     steps:
+       - name: Freigabe protokollieren
+         env:
+@@ -303,3 +279,17 @@ jobs:
+           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "A6-START workflow-sha" >&2; exit 1; }
+           [[ "$A6_KI_EREIGNIS" == workflow_run || "$A6_KI_EREIGNIS" == workflow_dispatch ]] || { echo "A6-START ereignis" >&2; exit 1; }
+           echo "A6-PRUEFER-SCHRANKE repo noah04091/agenten-probe quelle $A6_KI_QUELLE auftrag $A6_KI_AUFTRAG pr $A6_KI_PR kopf $A6_KI_KOPF workflow-sha $GITHUB_SHA ereignis $A6_KI_EREIGNIS freigegeben"
++      - name: main auschecken (nur fuer das Bewertungsskript)
++        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          ref: ${{ github.sha }}
++          persist-credentials: false
++      - name: Bewertung
++        env:
++          GH_TOKEN: ${{ github.token }}
++          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
++          A6_KI_PR: ${{ needs.schranke_vorpruefung.outputs.pr }}
++          A6_KI_KOPF: ${{ needs.schranke_vorpruefung.outputs.kopf }}
++        run: |
++          set -euo pipefail
++          node scripts/agent-ki-bewertung.mjs bewerten

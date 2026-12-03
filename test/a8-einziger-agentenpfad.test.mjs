@@ -16,6 +16,9 @@
 // und Erfolgsbedingung); jede Klausel der Bedingung B in beiden Jobs; globale Gruppe ohne Abbruch; kein uses, kein
 // Ausdruck im run-Text, GH_TOKEN nur im Vorjob, kein Secret, keine Variable, kein Pflichtcheck-Name. Ueber alle Workflows:
 // claude-pruefer genau einmal und nur dort als Environment, claude-bot nur in agent-auftrag.yml.
+// B2.3b-lite (KI-Bewertung): Vorjob zusaetzlich contents: read; Schrankenjob genau contents: read und pull-requests: write; je Job genau ein Checkout von main (gepinnt, ref
+// github.sha, ohne gespeicherte Zugangsdaten), sonst keine Action; GH_TOKEN genau im Vorjob und im Bewertungsschritt;
+// der Schluessel genau einmal, nur im Bewertungsschritt; Laufzeit des Schrankenjobs 5 Minuten.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -201,6 +204,29 @@ const KI_VORJOB_AUSGABEN = ['quelle', 'auftrag', 'pr', 'kopf', 'versuch'].map(n 
 
 const KI_CLAUDE_ZEILEN =['          UMGEBUNG=claude-pruefer', '      name: claude-pruefer'];
 
+// B2.3b-lite: Checkout von main in beiden Jobs, Bewertungsschritt am Ende des Schrankenjobs, Schluessel nur dort.
+const KI_CHECKOUT = [
+  '      - name: main auschecken (nur fuer das Bewertungsskript)',
+  '        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1',
+  '        with:',
+  '          ref: ${{ github.sha }}',
+  '          persist-credentials: false',
+  '',
+].join('\n');
+const KI_SCHLUESSEL_ZEILE = '          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}';
+const KI_BEWERTUNG = [
+  '      - name: Bewertung',
+  '        env:',
+  '          GH_TOKEN: ${{ github.token }}',
+  KI_SCHLUESSEL_ZEILE,
+  '          A6_KI_PR: ${{ needs.schranke_vorpruefung.outputs.pr }}',
+  '          A6_KI_KOPF: ${{ needs.schranke_vorpruefung.outputs.kopf }}',
+  '        run: |',
+  '          set -euo pipefail',
+  '          node scripts/agent-ki-bewertung.mjs bewerten',
+  '',
+].join('\n');
+
 function kiJobs(text) {
   const teil = text.split('\njobs:\n');
   const bloecke = {};
@@ -231,23 +257,32 @@ function regelnKi(text) {
   const vor = j.schranke_vorpruefung ?? '';
   const sch = j.schranke ?? '';
   const rechte = b => [...b.matchAll(/\n {4}permissions:(.*)\n((?: {6}.*\n)*)/g)].map(m => (m[2].trim() === '' ? [m[1].trim()] : m[2].trim().split('\n').map(z => z.trim())));
-  if (JSON.stringify(rechte(vor)) !== JSON.stringify([['actions: read', 'pull-requests: read']])) v.push('rechte-vorjob');
-  if (JSON.stringify(rechte(sch)) !== JSON.stringify([['{}']])) v.push('rechte-schranke');
-  if (/:\s*write\b|write-all|read-all/.test(text)) v.push('schreibrecht');
+  if (JSON.stringify(rechte(vor)) !== JSON.stringify([['actions: read', 'contents: read', 'pull-requests: read']])) v.push('rechte-vorjob');
+  if (JSON.stringify(rechte(sch)) !== JSON.stringify([['contents: read', 'pull-requests: write']])) v.push('rechte-schranke');
+  // Genau ein Schreibrecht: pull-requests: write im Schrankenjob.
+  if ((text.match(/:\s*write\b|write-all|read-all/g) ?? []).length !== 1 || !sch.includes('\n    permissions:\n      contents: read\n      pull-requests: write\n')) v.push('schreibrecht');
   if ((text.match(/^\s*environment:/gm) ?? []).length !== 1 || !sch.includes('\n    environment:\n      name: claude-pruefer\n') || /environment:/.test(vor)) v.push('environment');
   if (!sch.includes('\n    needs: schranke_vorpruefung\n') || (text.match(/needs:/g) ?? []).length !== 1) v.push('needs');
   const bedingung = b => /\n {4}if: >-\n((?: {6}.*\n)+)/.exec(b)?.[1].replace(/\s+/g, ' ').trim();
   if (bedingung(vor) !== KI_B || bedingung(sch) !== `${KI_B}${KI_SCHRANKE_ZUSATZ}`) v.push('bedingung');
   const ausgaben = /\n {4}outputs:\n((?: {6}.*\n)+)/.exec(vor)?.[1].trim().split('\n').map(z => z.trim());
   if (JSON.stringify(ausgaben) !== JSON.stringify(KI_VORJOB_AUSGABEN) || (text.match(/^\s*outputs:/gm) ?? []).length !== 1) v.push('ausgaben');
-  if (/\buses:/.test(text)) v.push('uses');
+  // Genau zwei Actions: je Job derselbe gepinnte Checkout von main. Kein Checkout von PR-Ref oder PR-Kopf.
+  if ((text.match(/\buses:/g) ?? []).length !== 2 || vor.split(KI_CHECKOUT).length !== 2 || sch.split(KI_CHECKOUT).length !== 2) v.push('uses');
+  if ([...text.matchAll(/^ +ref: (.+)$/gm)].some(m => m[1].trim() !== '${{ github.sha }}') || /persist-credentials: (?!false\n)/.test(text)
+    || /head_ref|pull_request\.head|refs\/pull\/|head_sha/.test(text)) v.push('checkout-pr');
+  // Bewertungsschritt fest am Ende des Schrankenjobs; der Vorjob ruft nur vorpruefen auf.
+  if (!sch.replace(/\n+$/, '\n').endsWith(`${KI_CHECKOUT}${KI_BEWERTUNG}`) || (text.match(/agent-ki-bewertung\.mjs/g) ?? []).length !== 4
+    || vor.split('node scripts/agent-ki-bewertung.mjs vorpruefen').length !== 2) v.push('bewertung');
   for (const m of text.matchAll(/\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/g)) {
     if (m[1].includes('${{')) v.push('ausdruck-im-run');
   }
-  if ((text.match(/GH_TOKEN/g) ?? []).length !== 1 || !vor.includes('\n          GH_TOKEN: ${{ github.token }}\n') || (text.match(/github\.token/g) ?? []).length !== 1) v.push('gh-token');
-  if (/secrets\./.test(text)) v.push('Secrets');
+  if ((text.match(/GH_TOKEN/g) ?? []).length !== 2 || vor.split('\n          GH_TOKEN: ${{ github.token }}\n').length !== 2
+    || sch.split('\n          GH_TOKEN: ${{ github.token }}\n').length !== 2 || !sch.includes('\n          GH_TOKEN: ${{ github.token }}\n' + KI_SCHLUESSEL_ZEILE + '\n')
+    || (text.match(/github\.token/g) ?? []).length !== 2) v.push('gh-token');
+  if ((text.match(/secrets\./g) ?? []).length !== 1 || !sch.includes(`\n${KI_SCHLUESSEL_ZEILE}\n`)) v.push('Secrets');
   if (/\bvars\./.test(text)) v.push('Variablen');
-  if (/anthropic/i.test(text)) v.push('Anthropic');
+  if (JSON.stringify(text.split('\n').filter(z => /anthropic/i.test(z))) !== JSON.stringify([KI_SCHLUESSEL_ZEILE])) v.push('Anthropic');
   if (/BOT_APP_|create-github-app-token/.test(text)) v.push('App-Token');
   if (/CODE_PILOT/.test(text)) v.push('alter Schalter CODE_PILOT_*');
   // Nur zwei Nennungen, beide claude-pruefer: der Environment-Name des Schrankenjobs und die eine feste Zuweisung, mit der
@@ -256,7 +291,7 @@ function regelnKi(text) {
     || (text.match(/claude/gi) ?? []).length !== 2 || !vor.includes(`\n${KI_CLAUDE_ZEILEN[0]}\n`)) v.push('claude');
   const namen = [...text.matchAll(/^ {4}name: (.+)$/gm)].map(m => m[1].trim());
   if ([...Object.keys(j), ...namen].some(n => PFLICHTCHECKS.includes(n))) v.push('pflichtcheck-name');
-  if (!/\n {4}runs-on: ubuntu-24\.04\n {4}timeout-minutes: 5\n/.test(vor) || !/\n {4}runs-on: ubuntu-24\.04\n {4}timeout-minutes: 2\n/.test(sch)) v.push('runner');
+  if (!/\n {4}runs-on: ubuntu-24\.04\n {4}timeout-minutes: 5\n/.test(vor) || !/\n {4}runs-on: ubuntu-24\.04\n {4}timeout-minutes: 5\n/.test(sch)) v.push('runner');
   return v;
 }
 
@@ -308,9 +343,14 @@ test('A8 (B2.3a): agent-pruefer-ki.yml haelt alle eigenen Regeln ein; jede Regel
     ['claude-bot als Environment', text.replace('name: claude-pruefer', 'name: claude-bot'), 'environment'],
     ['zweiter Environment-Job', text.replace('    timeout-minutes: 5\n', '    timeout-minutes: 5\n    environment:\n      name: x\n'), 'environment'],
     ['Environment einzeilig', text.replace('    environment:\n      name: claude-pruefer\n', '    environment: claude-pruefer\n'), 'environment'],
-    ['Schrankenjob mit Recht', text.replace('    permissions: {}\n    steps:', '    permissions:\n      actions: read\n    steps:'), 'rechte-schranke'],
+    ['Schrankenjob mit zweitem Recht', text.replace('      pull-requests: write\n', '      pull-requests: write\n      actions: read\n'), 'rechte-schranke'],
+    ['Schrankenjob ohne Recht', text.replace('    permissions:\n      contents: read\n      pull-requests: write\n', '    permissions: {}\n'), 'rechte-schranke'],
+    ['Schrankenjob ohne contents', text.replace('      contents: read\n      pull-requests: write\n', '      pull-requests: write\n'), 'rechte-schranke'],
+    ['Schrankenjob contents: write', text.replace('      pull-requests: write\n', '      pull-requests: write\n      contents: write\n'), 'schreibrecht'],
+    ['Vorjob pull-requests: write', text.replace('      pull-requests: read\n', '      pull-requests: write\n'), 'schreibrecht'],
     ['Vorjob mit Schreibrecht', text.replace('      actions: read\n', '      actions: write\n'), 'schreibrecht'],
-    ['Vorjob mit drittem Recht', text.replace('      pull-requests: read\n', '      pull-requests: read\n      contents: read\n'), 'rechte-vorjob'],
+    ['Vorjob mit viertem Recht', text.replace('      pull-requests: read\n', '      pull-requests: read\n      issues: read\n'), 'rechte-vorjob'],
+    ['Vorjob ohne contents', text.replace('      actions: read\n      contents: read\n', '      actions: read\n'), 'rechte-vorjob'],
     ['Vorjob ohne pull-requests', text.replace('      pull-requests: read\n', ''), 'rechte-vorjob'],
     ['Rechte oben', text.replace('\npermissions: {}\n', '\npermissions:\n  actions: read\n'), 'rechte-oben'],
     ['needs entfernt', text.replace('    needs: schranke_vorpruefung\n', ''), 'needs'],
@@ -323,7 +363,7 @@ test('A8 (B2.3a): agent-pruefer-ki.yml haelt alle eigenen Regeln ein; jede Regel
     ['Versuchsbindung mit oder', text.replace(" &&\n      needs.schranke_vorpruefung.outputs.versuch ==", " ||\n      needs.schranke_vorpruefung.outputs.versuch =="), 'bedingung'],
     ['Ausgabe versuch fehlt', text.replace('      versuch: ${{ steps.pruefung.outputs.versuch }}\n', ''), 'ausgaben'],
     ['Ausgabe versuch aus anderem Schritt', text.replace('      versuch: ${{ steps.pruefung.outputs.versuch }}\n', '      versuch: ${{ github.run_attempt }}\n'), 'ausgaben'],
-    ['Ausgaben im Schrankenjob', text.replace('    timeout-minutes: 2\n', '    timeout-minutes: 2\n    outputs:\n      x: y\n'), 'ausgaben'],
+    ['Ausgaben im Schrankenjob', text.replace('    environment:\n      name: claude-pruefer\n', '    outputs:\n      x: y\n    environment:\n      name: claude-pruefer\n'), 'ausgaben'],
     ['branches entfernt', text.replace('    branches: [main]\n', ''), 'ausloeser-block'],
     ['anderer Quellworkflow', text.replace('workflows: [Agent-Vorpruefung]', 'workflows: [Agent-Auftrag]'), 'ausloeser-block'],
     ['Eingabe versuch entfernt', text.replace('      versuch:\n        description: Versuch (run_attempt) dieses Laufs\n        required: true\n        type: string\n', ''), 'ausloeser-block'],
@@ -334,7 +374,17 @@ test('A8 (B2.3a): agent-pruefer-ki.yml haelt alle eigenen Regeln ein; jede Regel
     ['issues ergaenzt', text.replace('\non:\n', '\non:\n  issues:\n    types: [labeled]\n'), 'ausloeser'],
     ['secrets.X', text.replace('A6_KI_EREIGNIS: ${{ github.event_name }}\n          A6_KI_LAUF', 'A6_KI_EREIGNIS: ${{ secrets.X }}\n          A6_KI_LAUF'), 'Secrets'],
     ['vars.X', text.replace('A6_KI_EREIGNIS: ${{ github.event_name }}\n          A6_KI_LAUF', 'A6_KI_EREIGNIS: ${{ vars.X }}\n          A6_KI_LAUF'), 'Variablen'],
-    ['actions/checkout', text.replace('    steps:\n      - name: Environment', '    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - name: Environment'), 'uses'],
+    ['Checkout nicht gepinnt', text.replace('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'actions/checkout@v4'), 'uses'],
+    ['dritte Action', text.replace('      - name: Bewertung\n', '      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af\n      - name: Bewertung\n'), 'uses'],
+    ['Checkout im Schrankenjob fehlt', text.slice(0, text.lastIndexOf(KI_CHECKOUT)) + text.slice(text.lastIndexOf(KI_CHECKOUT) + KI_CHECKOUT.length), 'uses'],
+    ['Checkout vom Kopf des Quelllaufs', text.replace('ref: ${{ github.sha }}', 'ref: ${{ github.event.workflow_run.head_sha }}'), 'checkout-pr'],
+    ['Checkout mit gespeicherten Zugangsdaten', text.replace('persist-credentials: false', 'persist-credentials: true'), 'checkout-pr'],
+    ['Bewertung vor dem Protokoll', text.replace(`${KI_CHECKOUT}${KI_BEWERTUNG}`, '').replace('      - name: Freigabe protokollieren\n', `${KI_CHECKOUT}${KI_BEWERTUNG}      - name: Freigabe protokollieren\n`), 'bewertung'],
+    ['Vorjob bewertet', text.replace('node scripts/agent-ki-bewertung.mjs vorpruefen', 'node scripts/agent-ki-bewertung.mjs bewerten'), 'bewertung'],
+    ['Schluessel im Protokollschritt', text.replace('          A6_KI_QUELLE:', `${KI_SCHLUESSEL_ZEILE}\n          A6_KI_QUELLE:`), 'Secrets'],
+    ['Schluessel im Vorjob', text.replace('          A6_KI_EREIGNIS: ${{ github.event_name }}\n          A6_KI_LAUF', KI_SCHLUESSEL_ZEILE + '\n          A6_KI_EREIGNIS: ${{ github.event_name }}\n          A6_KI_LAUF'), 'Secrets'],
+    ['zweites Secret im Bewertungsschritt', text.replace(`${KI_SCHLUESSEL_ZEILE}\n`, `${KI_SCHLUESSEL_ZEILE}\n          A6_X: \${{ secrets.X }}\n`), 'Secrets'],
+    ['GH_TOKEN im Bewertungsschritt fehlt', text.replace(`          GH_TOKEN: \${{ github.token }}\n${KI_SCHLUESSEL_ZEILE}\n`, `${KI_SCHLUESSEL_ZEILE}\n`), 'gh-token'],
     ['Ausdruck im run-Text', text.replace('          REPO=noah04091/agenten-probe\n', '          REPO=${{ github.repository }}\n'), 'ausdruck-im-run'],
     ['GH_TOKEN im Schrankenjob', text.replace('          A6_KI_QUELLE:', '          GH_TOKEN: ${{ github.token }}\n          A6_KI_QUELLE:'), 'gh-token'],
     ['zweites Token im Vorjob', text.replace('          A6_KI_EREIGNIS: ${{ github.event_name }}\n          A6_KI_LAUF', '          A6_KI_EREIGNIS: ${{ github.event_name }}\n          A6_LESE: ${{ github.token }}\n          A6_KI_LAUF'), 'gh-token'],
@@ -344,7 +394,8 @@ test('A8 (B2.3a): agent-pruefer-ki.yml haelt alle eigenen Regeln ein; jede Regel
     ['Environment-Name ein drittes Mal im run-Text', text.replace('          REPO=noah04091/agenten-probe\n', '          REPO=noah04091/agenten-probe # claude-pruefer\n'), 'claude'],
     ['Zuweisung in den Schrankenjob verschoben', text.replace('          UMGEBUNG=claude-pruefer\n', '').replace('          set -euo pipefail\n          [[ "$A6_KI_QUELLE"', '          set -euo pipefail\n          UMGEBUNG=claude-pruefer\n          [[ "$A6_KI_QUELLE"'), 'claude'],
     ['App-Schluessel', text.replace(/^name: Agent-Pruefer-KI\n/, 'name: Agent-Pruefer-KI\n# BOT_APP_ID\n'), 'App-Token'],
-    ['anderer Runner', text.replace('    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n', '    runs-on: ubuntu-latest\n    timeout-minutes: 2\n'), 'runner'],
+    ['anderer Runner', text.replace('    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    environment:', '    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    environment:'), 'runner'],
+    ['laengere Laufzeit Schrankenjob', text.replace('    timeout-minutes: 5\n    environment:', '    timeout-minutes: 30\n    environment:'), 'runner'],
     ['laengere Laufzeit Vorjob', text.replace('    timeout-minutes: 5\n', '    timeout-minutes: 60\n'), 'runner'],
   ];
   // Jede Klausel der Bedingung B einzeln, je im Vorjob (1. Vorkommen) und im Schrankenjob (2. Vorkommen), durch true ersetzt.
