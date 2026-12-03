@@ -6,6 +6,9 @@
 //     PATH, Protokoll aller Aufrufe, nur GET). Jeder Rot-Fall: genau eine Logzeile mit festem Grund, Exitcode 1, keine
 //     Ausgaben. Muss-Treffer: der pruefbare Fall ist gruen und setzt alle Ausgaben.
 //   - echtes Log des Laufs 45397511852 (Job 138457104840) als Fixture
+// B2.3b-lite: Die Doppelsperre ueber alle Laeufe und Protokolle ist ersetzt durch scripts/agent-ki-bewertung.mjs vorpruefen
+// (Kommentar mit Marke am PR). Im bash-Lauf steht dafuer ein nachgebautes node im PATH, das nur Aufruf und Umgebung
+// protokolliert und eine feste Antwort gibt; das Skript selbst pruefen die Tests in agent-ki-bewertung.test.mjs.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,7 +23,7 @@ const WF_PFAD = join(ROOT, '.github', 'workflows', 'agent-pruefer-ki.yml');
 const FIXTURE = join(ROOT, 'test', 'fixtures', 'pruefer-ki', 'job-138457104840-lauf-45397511852.log');
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 // SHA-256 des genehmigten agent-pruefer-ki.yml (Zeilenenden LF). Jede andere Fassung ist rot.
-const A6_PRUEFER_KI_WORKFLOW_SHA256 = '1c2cbd19e315d88c3d495a3e4d496425a2118361ff879752e676171d36f52a38';
+const A6_PRUEFER_KI_WORKFLOW_SHA256 = '17bfd51ff8f26fdd14f344e3bda5753f10aa0502d1425dfd15b64f82c42ec480';
 // SHA-256 des echten Logs (von Terminal 1 gelesen, Token maskiert).
 const FIXTURE_SHA256 = '5301f65865867d9259be674635e6103a8769c8a51155f8bec27e0df13fdd89a8';
 
@@ -35,8 +38,8 @@ export const GRUENDE = [
   'konfig-nicht-lesbar', 'konfig-fehlt', 'konfig-abweichung', 'quelle-format', 'quelle-nicht-lesbar', 'quelle-herkunft',
   'quelle-nicht-erfolgreich', 'veralteter-versuch', 'job-fehlt', 'job-mehrdeutig', 'job-nicht-erfolgreich', 'log-nicht-lesbar',
   'zeile-fehlt', 'zeile-mehrdeutig', 'zeile-ungueltig', 'kein-auftrag', 'nicht-pruefbar', 'ausstehend', 'pr-unbekannt',
-  'pr-nicht-lesbar', 'pr-nicht-offen', 'pr-herkunft', 'kopf-geaendert', 'verlauf-nicht-lesbar', 'verlauf-unvollstaendig',
-  'verlauf-widerspruch', 'zu-viele-laeufe', 'zu-viele-abfragen', 'parallel-lauf', 'bereits-freigegeben',
+  'pr-nicht-lesbar', 'pr-nicht-offen', 'pr-herkunft', 'kopf-geaendert', 'zu-viele-abfragen',
+  'bereits-bewertet', 'kommentare-nicht-lesbar', 'zu-viele-kommentare', 'bewertung-unklar',
 ];
 
 // Jobs: Bloecke unter "jobs:" mit genau zwei Leerzeichen Einzug.
@@ -51,17 +54,20 @@ export function jobs(text) {
   return bloecke;
 }
 
-// Der eine run-Block eines Jobs, Einzug entfernt.
-export function runBlock(job) {
-  const m = [...job.matchAll(/\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/g)];
-  assert.equal(m.length, 1, 'genau ein run-Block');
-  return m[0][1].split('\n').map(z => z.slice(10)).join('\n').replace(/\n+$/, '\n');
+// Die run-Bloecke eines Jobs, Einzug entfernt. nr waehlt den Block (Vorjob genau einer, Schrankenjob genau zwei).
+export function runBloecke(job) {
+  return [...job.matchAll(/\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/g)].map(m => m[1].split('\n').map(z => z.slice(10)).join('\n').replace(/\n+$/, '\n'));
+}
+export function runBlock(job, nr = 0) {
+  const b = runBloecke(job);
+  assert.ok(b.length > nr, 'run-Block fehlt');
+  return b[nr];
 }
 
-export function stepEnv(job) {
-  const m = /\n {8}env:\n((?: {10}[A-Z0-9_]+: .*\n)+)/.exec(job);
-  assert.ok(m, 'env-Block fehlt');
-  return m[1].trim().split('\n').map(z => z.trim());
+export function stepEnv(job, nr = 0) {
+  const m = [...job.matchAll(/\n {8}env:\n((?: {10}[A-Z0-9_]+: .*\n)+)/g)];
+  assert.ok(m.length > nr, 'env-Block fehlt');
+  return m[nr][1].trim().split('\n').map(z => z.trim());
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -95,6 +101,18 @@ if (inhalt.includes(27) && !esc) raus(1, 'the response contains terminal escape 
 process.stdout.write(inhalt);
 `;
 
+// Nachgebautes node fuer den Vorjob: protokolliert Argumente und A6_KI_PR/A6_KI_KOPF, gibt die feste Antwort aus
+// bewertung.json ({ ausgabe, code }) aus. Es laedt kein Skript.
+const NODE_ATTRAPPE = `import { appendFileSync, readFileSync } from 'node:fs';
+const [antwortDatei, protokoll, ...args] = process.argv.slice(2);
+appendFileSync(protokoll, JSON.stringify(['NODE', ...args, 'pr=' + process.env.A6_KI_PR, 'kopf=' + process.env.A6_KI_KOPF]) + '\\n');
+const a = JSON.parse(readFileSync(antwortDatei, 'utf8'));
+process.stdout.write(a.ausgabe);
+process.exit(a.code);
+`;
+const FREI = { ausgabe: 'frei\n', code: 0 };
+const BEWERTET = { ausgabe: 'bereits-bewertet\n', code: 1 };
+
 const ESC = String.fromCharCode(27);
 const REPO = 'noah04091/agenten-probe';
 const R = `repos/${REPO}`;
@@ -108,7 +126,6 @@ const BASIS = '6fbebf1ee853996878cc4876d216538eae50e85d';
 const WFSHA = '70dff873bfe9186680eef552e33e1e1d01f4a4dd';
 const EIGEN = 45600000009;
 const BOT = 'noah04091-agenten-probe-cloud-bot[bot]';
-const PFAD_LAEUFE = `${R}/actions/workflows/agent-pruefer-ki.yml/runs?per_page=100`;
 
 const fixtureText = () => readFileSync(FIXTURE, 'latin1');
 const ECHTE_ZEILE = /^(2026-11-24T12:51:37\.2077048Z )A6-PRUEFER repo .*$/m;
@@ -120,13 +137,6 @@ function logMit(zeile) {
 }
 const pzeile = ({ pr = PR, kopf = KOPF, lauf = AUFTRAG, ergebnis = 'keine-auffaelligkeiten' } = {}) =>
   `A6-PRUEFER repo ${REPO} pr ${pr} kopf ${kopf} basis ${BASIS} lauf ${lauf} ergebnis ${ergebnis} befunde 0 hinweise 1`;
-const schrankeLog = (pr = PR, kopf = KOPF, quelle = '45500000000-1') => [
-  `2026-11-25T08:00:00.1000000Z ##[group]Run set -euo pipefail`,
-  `2026-11-25T08:00:00.1000001Z ${ESC}[36;1mecho "A6-PRUEFER-SCHRANKE repo noah04091/agenten-probe quelle $A6_KI_QUELLE auftrag $A6_KI_AUFTRAG pr $A6_KI_PR kopf $A6_KI_KOPF workflow-sha $GITHUB_SHA ereignis $A6_KI_EREIGNIS freigegeben"${ESC}[0m`,
-  `2026-11-25T08:00:01.2000000Z A6-PRUEFER-SCHRANKE repo ${REPO} quelle ${quelle} auftrag ${AUFTRAG} pr ${pr} kopf ${kopf} workflow-sha ${WFSHA} ereignis workflow_run freigegeben`,
-  '',
-].join('\n');
-
 const json = body => ({ status: 200, b64: Buffer.from(JSON.stringify(body), 'utf8').toString('base64') });
 const roh = text => ({ status: 200, b64: Buffer.from(text, 'latin1').toString('base64') });
 
@@ -159,45 +169,9 @@ function grundfall({ ereignis = 'workflow_run' } = {}) {
     base: { ref: 'main', sha: BASIS, repo: { full_name: REPO } },
     user: { login: BOT, type: 'Bot' },
   });
-  verlauf(sz, []);
+  sz.bewertung = FREI;
   return sz;
 }
-
-// Verlauf des KI-Workflows: der eigene Lauf (mit frueheren Versuchen) und weitere Laeufe. versuche: je Versuch die Jobs
-// [{ name, conclusion, log }]. Liefert die Antworten fuer Liste, Versuche, Jobs je Versuch, filter=all und Logs.
-let jobZaehler = 200000000001;
-function verlauf(sz, laeufe, { eigeneVersuche = [] } = {}) {
-  const a = sz.antworten;
-  sz.runAttempt = String(eigeneVersuche.length + 1);
-  const alle = [{ id: EIGEN, status: 'in_progress', versuche: eigeneVersuche, eigen: true }, ...laeufe];
-  a[PFAD_LAEUFE] = json({
-    total_count: alle.length,
-    workflow_runs: alle.map(l => ({ id: l.id, run_attempt: l.eigen ? eigeneVersuche.length + 1 : l.versuche.length, status: l.status ?? 'completed', conclusion: l.eigen ? null : 'failure' })),
-  });
-
-  for (const l of alle) {
-    const gesamt = [];
-    l.versuche.forEach((liste, i) => {
-      const n = i + 1;
-      a[`${R}/actions/runs/${l.id}/attempts/${n}`] = json({ id: l.id, run_attempt: n, status: 'completed' });
-      const js = liste.map(j => {
-        const id = jobZaehler++;
-        if (j.log !== undefined) a[`${R}/actions/jobs/${id}/logs`] = roh(j.log);
-        return { id, run_id: l.id, run_attempt: n, name: j.name, status: 'completed', conclusion: j.conclusion };
-      });
-      a[`${R}/actions/runs/${l.id}/attempts/${n}/jobs?per_page=100`] = json({ total_count: js.length, jobs: js });
-      gesamt.push(...js);
-    });
-    if (l.eigen) gesamt.push({ id: jobZaehler++, run_id: l.id, run_attempt: eigeneVersuche.length + 1, name: 'schranke_vorpruefung', status: 'in_progress', conclusion: null });
-    a[`${R}/actions/runs/${l.id}/jobs?filter=all&per_page=100`] = json({ total_count: gesamt.length, jobs: gesamt });
-  }
-}
-
-const VJ = { name: 'schranke_vorpruefung', conclusion: 'success' };
-const VJ_ROT = { name: 'schranke_vorpruefung', conclusion: 'failure' };
-const S_OK = (pr = PR, kopf = KOPF) => ({ name: 'schranke', conclusion: 'success', log: schrankeLog(pr, kopf) });
-const S_ABGELEHNT = { name: 'schranke', conclusion: 'failure' };
-const S_UEBERSPRUNGEN = { name: 'schranke', conclusion: 'skipped' };
 
 // Antwort aendern: JSON lesen, Funktion anwenden, zurueckschreiben.
 function aendere(sz, pfad, f) {
@@ -220,10 +194,13 @@ function vorbereiten(skript, env) {
   mkdirSync(join(dir, 'bin'), { recursive: true });
   mkdirSync(join(dir, 'runner'));
   writeFileSync(join(dir, 'gh.mjs'), GH_ATTRAPPE);
+  writeFileSync(join(dir, 'node.mjs'), NODE_ATTRAPPE);
+  writeFileSync(join(dir, 'bewertung.json'), JSON.stringify(env.bewertung ?? FREI));
   writeFileSync(join(dir, 'antworten.json'), JSON.stringify(env.antworten ?? {}));
   writeFileSync(join(dir, 'protokoll.jsonl'), '');
   writeFileSync(join(dir, 'ausgabe'), '');
   writeFileSync(join(dir, 'bin', 'gh'), `#!/bin/sh\nexec '${process.execPath}' '${join(dir, 'gh.mjs')}' '${join(dir, 'antworten.json')}' '${join(dir, 'protokoll.jsonl')}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, 'bin', 'node'), `#!/bin/sh\nexec '${process.execPath}' '${join(dir, 'node.mjs')}' '${join(dir, 'bewertung.json')}' '${join(dir, 'protokoll.jsonl')}' "$@"\n`, { mode: 0o755 });
   writeFileSync(join(dir, 'skript.sh'), skript);
   return dir;
 }
@@ -231,8 +208,8 @@ function vorbereiten(skript, env) {
 const BASH = WERKZEUG_DA ? spawnSync('bash', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim() : 'bash';
 
 // ohneJq: PATH enthaelt nur das nachgebaute gh und mktemp, grep, sed, stat, aber kein jq.
-function ausfuehren(skript, umgebung, antworten, { ohneJq = false } = {}) {
-  const dir = vorbereiten(skript, { antworten });
+function ausfuehren(skript, umgebung, antworten, { ohneJq = false, bewertung = FREI } = {}) {
+  const dir = vorbereiten(skript, { antworten, bewertung });
   let pfad = `${join(dir, 'bin')}:/usr/local/bin:/usr/bin:/bin`;
   if (ohneJq) {
     mkdirSync(join(dir, 'werkzeug'));
@@ -267,7 +244,7 @@ async function vorjob(sz, optionen) {
   const r = await ausfuehren(runBlock(j), {
     GH_TOKEN: 'attrappe-ohne-geheimnis', A6_KI_EREIGNIS: sz.ereignis, A6_KI_LAUF: sz.lauf, A6_KI_VERSUCH: sz.versuch,
     GITHUB_RUN_ID: sz.runId, GITHUB_RUN_ATTEMPT: sz.runAttempt, GITHUB_SHA: sz.sha, GITHUB_REPOSITORY: REPO,
-  }, sz.antworten, optionen);
+  }, sz.antworten, { bewertung: sz.bewertung, ...optionen });
   return { ...r, eigenerVersuch: sz.runAttempt };
 }
 
@@ -290,8 +267,11 @@ async function alle(faelle, f) {
   return ergebnisse;
 }
 
+const ghAufrufe = r => r.protokoll.filter(z => z[0] !== 'NODE');
+const nodeAufrufe = r => r.protokoll.filter(z => z[0] === 'NODE');
+
 function nurGet(r, was) {
-  for (const z of r.protokoll) {
+  for (const z of ghAufrufe(r)) {
     assert.notEqual(z[0], 'ATTRAPPE', `${was}: Attrappe meldet ${JSON.stringify(z)}`.slice(0, 300));
   }
   assert.ok(!r.protokoll.some(z => z[0] === 'ATTRAPPE' && /VERSTOSS/.test(z[2])), `${was}: Verstoss`);
@@ -299,7 +279,8 @@ function nurGet(r, was) {
 
 function nurGetErlaubtFehler(r, was) {
   assert.ok(!r.protokoll.some(z => z[0] === 'ATTRAPPE' && /VERSTOSS/.test(String(z[2]))), `${was}: Verstoss gegen nur GET`);
-  assert.ok(r.protokoll.filter(z => z[0] !== 'ATTRAPPE').every(z => z[0] === 'api' && z[1] === '--method' && z[2] === 'GET'), `${was}: nur gh api --method GET`);
+  assert.ok(ghAufrufe(r).filter(z => z[0] !== 'ATTRAPPE').every(z => z[0] === 'api' && z[1] === '--method' && z[2] === 'GET'), `${was}: nur gh api --method GET`);
+  assert.ok(nodeAufrufe(r).length <= 1, `${was}: Skript hoechstens einmal`);
 }
 
 const zeileRot = (quelle, grund) => `A6-PRUEFER-SCHRANKE repo ${REPO} quelle ${quelle} ergebnis keine-anfrage grund ${grund}\n`;
@@ -335,7 +316,7 @@ test('KI-Schranke: genehmigter Stand (Hash-Anker), Fixture unveraendert', { skip
   assert.ok(!/\r/.test(readFileSync(WF_PFAD, 'utf8')), 'Zeilenenden LF');
 });
 
-test('KI-Schranke: Schritt-Umgebung fest, GH_TOKEN nur im Vorjob, kein Ausdruck im run-Text, Ausgaben nur aus dem Pruefschritt', { skip: OHNE_PATCH }, () => {
+test('KI-Schranke: Schritt-Umgebung fest, GH_TOKEN nur im Vorjob und im Bewertungsschritt, kein Ausdruck im run-Text, Ausgaben nur aus dem Pruefschritt', { skip: OHNE_PATCH }, () => {
   const j = jobs(WF());
   assert.deepEqual(Object.keys(j), ['schranke_vorpruefung', 'schranke']);
   assert.deepEqual(stepEnv(j.schranke_vorpruefung), [
@@ -354,13 +335,24 @@ test('KI-Schranke: Schritt-Umgebung fest, GH_TOKEN nur im Vorjob, kein Ausdruck 
   ]);
   assert.match(j.schranke_vorpruefung, /\n {4}outputs:\n {6}quelle: \$\{\{ steps\.pruefung\.outputs\.quelle \}\}\n {6}auftrag: \$\{\{ steps\.pruefung\.outputs\.auftrag \}\}\n {6}pr: \$\{\{ steps\.pruefung\.outputs\.pr \}\}\n {6}kopf: \$\{\{ steps\.pruefung\.outputs\.kopf \}\}\n {6}versuch: \$\{\{ steps\.pruefung\.outputs\.versuch \}\}\n {4}steps:\n/);
   assert.ok(!/outputs:/.test(j.schranke), 'Schrankenjob ohne Ausgaben');
-  assert.equal([...WF().matchAll(/GH_TOKEN/g)].length, 1, 'GH_TOKEN genau einmal');
-  assert.equal([...WF().matchAll(/github\.token/g)].length, 1, 'github.token genau einmal');
-  assert.ok(!j.schranke.includes('GH_TOKEN') && !j.schranke.includes('github.token'), 'kein Token im Schrankenjob');
+  // B2.3b-lite: Token genau im Vorjob und im Bewertungsschritt; der Protokollschritt bleibt ohne Token.
+  assert.equal([...WF().matchAll(/GH_TOKEN/g)].length, 2, 'GH_TOKEN genau zweimal');
+  assert.equal([...WF().matchAll(/github\.token/g)].length, 2, 'github.token genau zweimal');
+  assert.deepEqual(stepEnv(j.schranke, 1), [
+    'GH_TOKEN: ${{ github.token }}',
+    'ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}',
+    'A6_KI_PR: ${{ needs.schranke_vorpruefung.outputs.pr }}',
+    'A6_KI_KOPF: ${{ needs.schranke_vorpruefung.outputs.kopf }}',
+  ]);
+  assert.ok(!stepEnv(j.schranke, 0).some(z => /TOKEN|secrets|ANTHROPIC/.test(z)), 'kein Token und kein Schluessel im Protokollschritt');
+  assert.equal(runBlock(j.schranke, 1), 'set -euo pipefail\nnode scripts/agent-ki-bewertung.mjs bewerten\n');
+  assert.equal(runBloecke(j.schranke_vorpruefung).length, 1);
+  assert.equal(runBloecke(j.schranke).length, 2);
   for (const b of [j.schranke_vorpruefung, j.schranke]) {
-    assert.doesNotMatch(runBlock(b), /\$\{\{/, 'kein Ausdruck im run-Text');
-    assert.equal([...b.matchAll(/\n {6}- name: /g)].length, 1, 'genau ein Schritt');
+    for (const r of runBloecke(b)) assert.doesNotMatch(r, /\$\{\{/, 'kein Ausdruck im run-Text');
   }
+  assert.deepEqual([...j.schranke_vorpruefung.matchAll(/\n {6}- name: (.+)/g)].map(m => m[1]), ['main auschecken (nur fuer das Bewertungsskript)', 'Environment, Gegenstand und Doppelsperre pruefen']);
+  assert.deepEqual([...j.schranke.matchAll(/\n {6}- name: (.+)/g)].map(m => m[1]), ['Freigabe protokollieren', 'main auschecken (nur fuer das Bewertungsskript)', 'Bewertung']);
   // Die Logzeile des Schrankenjobs kommt nur aus env; Kopf und workflow-sha aus verschiedenen Quellen.
   assert.ok(runBlock(j.schranke).includes('echo "A6-PRUEFER-SCHRANKE repo noah04091/agenten-probe quelle $A6_KI_QUELLE auftrag $A6_KI_AUFTRAG pr $A6_KI_PR kopf $A6_KI_KOPF workflow-sha $GITHUB_SHA ereignis $A6_KI_EREIGNIS freigegeben"'));
   assert.doesNotMatch(runBlock(j.schranke_vorpruefung), /GITHUB_SHA/, 'der Vorjob kennt den Workflow-Stand nicht');
@@ -371,7 +363,7 @@ test('KI-Schranke: genau die festen Gruende, jeder ueber stopp und jeder in der 
   const gefunden = [...new Set([...text.matchAll(/\bstopp ([a-z-]+)/g)].map(m => m[1]))].sort();
   assert.ok(gefunden.length > 0, 'Muss-Treffer');
   assert.deepEqual(gefunden, [...GRUENDE].sort());
-  assert.equal(GRUENDE.length, 30);
+  assert.equal(GRUENDE.length, 28);
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -392,10 +384,11 @@ test('KI-Schranke gruen (Muss-Treffer): workflow_run und Dispatch setzen alle Au
       `${R}/actions/runs/${LAUF}/attempts/1/jobs?per_page=100`,
       `${R}/actions/jobs/${JOB}/logs`,
       `${R}/pulls/${PR}`,
-      PFAD_LAEUFE,
-      `${R}/actions/runs/${EIGEN}/jobs?filter=all&per_page=100`,
+      `kopf=${KOPF}`,
     ]);
     assert.ok(r.protokoll[4].includes('--allow-escape-sequences'));
+    // Doppelsperre: das Bewertungsskript genau einmal, nach der PR-Pruefung, mit PR und Kopf aus der Vorpruefungszeile.
+    assert.deepEqual(nodeAufrufe(r), [['NODE', 'scripts/agent-ki-bewertung.mjs', 'vorpruefen', `pr=${PR}`, `kopf=${KOPF}`]]);
 
     const s = await schranke({ A6_KI_EREIGNIS: ereignis, A6_KI_QUELLE: `${LAUF}-1`, A6_KI_AUFTRAG: String(AUFTRAG), A6_KI_PR: String(PR), A6_KI_KOPF: KOPF, A6_KI_VORJOB_VERSUCH: '1', GITHUB_RUN_ATTEMPT: '1', GITHUB_SHA: WFSHA });
     assert.equal(s.status, 0, s.stderr);
@@ -565,17 +558,18 @@ test('KI-Schranke Versuchsbindung: Ablauf erster Versuch, Re-run nur Schranke, R
     assert.equal(s.stderr, 'A6-START versuch\n', was);
   }
 
-  // Versuch 2 vollstaendig: der Vorjob laeuft erneut. Wurde Versuch 1 freigegeben, sperrt die Doppelsperre; der rote
-  // Vorjob setzt keine Ausgabe, die Bindung ist dann ebenfalls falsch.
+  // Versuch 2 vollstaendig: der Vorjob laeuft erneut. Wurde Versuch 1 bewertet (Kommentar mit Marke am PR), sperrt die
+  // Doppelsperre; der rote Vorjob setzt keine Ausgabe, die Bindung ist dann ebenfalls falsch.
   const frei = grundfall();
-  verlauf(frei, [], { eigeneVersuche: [[VJ, S_OK()]] });
+  frei.runAttempt = '2';
+  frei.bewertung = BEWERTET;
   const v2 = await vorjob(frei);
-  istRot(v2, 'bereits-freigegeben', 'vollstaendiger Re-run nach Freigabe');
+  istRot(v2, 'bereits-bewertet', 'vollstaendiger Re-run nach Bewertung');
   assert.equal(v2.eigenerVersuch, '2');
   assert.equal(bindung({ ausgabe: aus(v2).versuch, runAttempt: '2' }), false);
-  // Wurde Versuch 1 abgelehnt, ist Versuch 2 zulaessig und an Versuch 2 gebunden.
+  // Wurde Versuch 1 abgelehnt (kein Kommentar), ist Versuch 2 zulaessig und an Versuch 2 gebunden.
   const abgelehnt = grundfall();
-  verlauf(abgelehnt, [], { eigeneVersuche: [[VJ, S_ABGELEHNT]] });
+  abgelehnt.runAttempt = '2';
   const v3 = await vorjob(abgelehnt);
   istGruen(v3, 'vollstaendiger Re-run nach Ablehnung');
   assert.equal(aus(v3).versuch, '2');
@@ -593,7 +587,7 @@ test('KI-Schranke Reihenfolge: Format vor Environment vor Quelllauf vor Job vor 
     sz.antworten[`${R}/environments/claude-pruefer`] = { status: 500, b64: '' };
     sz.antworten[`${R}/actions/runs/${LAUF}`] = { status: 500, b64: '' };
     sz.antworten[`${R}/pulls/${PR}`] = { status: 500, b64: '' };
-    delete sz.antworten[PFAD_LAEUFE];
+    sz.bewertung = { ausgabe: 'kommentare-nicht-lesbar\n', code: 1 };
     return sz;
   };
   const faelle = [
@@ -601,9 +595,13 @@ test('KI-Schranke Reihenfolge: Format vor Environment vor Quelllauf vor Job vor 
     ['dann Environment', kaputt(grundfall()), 'konfig-nicht-lesbar'],
     ['dann Quelllauf', (() => { const sz = kaputt(grundfall()); sz.antworten[`${R}/environments/claude-pruefer`] = grundfall().antworten[`${R}/environments/claude-pruefer`]; return sz; })(), 'quelle-nicht-lesbar'],
     ['Log vor PR (echtes Log)', (() => { const sz = grundfall(); sz.antworten[`${R}/actions/jobs/${JOB}/logs`] = roh(fixtureText()); sz.antworten[`${R}/pulls/${PR}`] = { status: 500, b64: '' }; return sz; })(), 'nicht-pruefbar'],
-    ['PR vor Doppelsperre', (() => { const sz = grundfall(); sz.antworten[`${R}/pulls/${PR}`] = { status: 500, b64: '' }; delete sz.antworten[PFAD_LAEUFE]; return sz; })(), 'pr-nicht-lesbar'],
+    ['PR vor Doppelsperre', (() => { const sz = grundfall(); sz.antworten[`${R}/pulls/${PR}`] = { status: 500, b64: '' }; sz.bewertung = BEWERTET; return sz; })(), 'pr-nicht-lesbar'],
   ];
-  await pruefeFaelle(faelle);
+  const ergebnisse = await alle(faelle, ([, sz]) => vorjob(sz));
+  faelle.forEach(([was, , grund, quelle], k) => {
+    istRot(ergebnisse[k], grund, was, quelle);
+    assert.deepEqual(nodeAufrufe(ergebnisse[k]), [], `${was}: Bewertungsskript nicht vor dem Ende der Pruefung`);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -799,86 +797,34 @@ test('KI-Schranke PR: nur ein offener PR der App mit gleichem Kopf, Basis main u
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Doppelsperre ueber alle Laeufe und alle Versuche (Auftrag 5, verbindliche Ergaenzung ChatGPT)
+// Doppelsperre B2.3b-lite: Ergebnis von scripts/agent-ki-bewertung.mjs vorpruefen. Nur "frei" mit Exitcode 0 laesst die
+// Anfrage zu; jede andere Antwort stoppt mit festem Grund. Die Erkennung der Marke pruefen die Skripttests.
 // ---------------------------------------------------------------------------------------------------------------
 
-test('KI-Schranke Doppelsperre: Pflichtfaelle 1 bis 8', { skip: OHNE_LAUF }, async () => {
-  const ANDERER = 45600000001;
-  const fall = (laeufe, eigeneVersuche = [], f = () => {}) => { const sz = grundfall(); verlauf(sz, laeufe, { eigeneVersuche }); f(sz); return sz; };
-  const quelle2 = `${LAUF}-1`;
-
+test('KI-Schranke Doppelsperre: nur "frei" mit Exitcode 0 laesst die Anfrage zu', { skip: OHNE_LAUF }, async () => {
+  const mit = bewertung => { const sz = grundfall(); sz.bewertung = bewertung; return sz; };
   const faelle = [
-    // 1. derselbe KI-Lauf, Versuch 1 freigegeben, jetzt Versuch 2
-    ['1 eigener Lauf, Versuch 1 freigegeben', fall([], [[VJ, S_OK()]]), 'bereits-freigegeben'],
-    ['1b eigener Lauf, Versuch 1 freigegeben, Versuch 2 abgelehnt, jetzt Versuch 3', fall([], [[VJ, S_OK()], [VJ, S_ABGELEHNT]]), 'bereits-freigegeben'],
-    // 2. zwei verschiedene KI-Laeufe fuer denselben Umfang
-    ['2 anderer Lauf freigegeben', fall([{ id: ANDERER, versuche: [[VJ, S_OK()]] }]), 'bereits-freigegeben'],
-    ['2b anderer Lauf, erst Versuch 2 freigegeben', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT], [VJ, S_OK()]] }]), 'bereits-freigegeben'],
-    ['2c anderer Lauf, Versuch 1 freigegeben, Versuch 2 Vorjob rot', fall([{ id: ANDERER, versuche: [[VJ, S_OK()], [VJ_ROT, S_UEBERSPRUNGEN]] }]), 'bereits-freigegeben'],
-    // 4. Jobs oder Log eines frueheren Versuchs nicht lesbar
-    ['4 Jobs eines frueheren Versuchs nicht lesbar', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { sz.antworten[`${R}/actions/runs/${ANDERER}/attempts/1/jobs?per_page=100`] = { status: 500, b64: '' }; }), 'verlauf-nicht-lesbar'],
-    ['4b Log eines Erfolgs nicht lesbar', fall([{ id: ANDERER, versuche: [[VJ, { name: 'schranke', conclusion: 'success' }]] }]), 'verlauf-nicht-lesbar'],
-    ['4c Versuch nicht lesbar', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { delete sz.antworten[`${R}/actions/runs/${ANDERER}/attempts/1`]; }), 'verlauf-nicht-lesbar'],
-    ['4d eigener frueherer Versuch nicht lesbar', fall([], [[VJ, S_ABGELEHNT]], sz => { sz.antworten[`${R}/actions/runs/${EIGEN}/attempts/1/jobs?per_page=100`] = { status: 500, b64: '' }; }), 'verlauf-nicht-lesbar'],
-    ['4e Liste nicht lesbar', fall([], [], sz => { sz.antworten[PFAD_LAEUFE] = { status: 500, b64: '' }; }), 'verlauf-nicht-lesbar'],
-    ['4f filter=all nicht lesbar', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { delete sz.antworten[`${R}/actions/runs/${ANDERER}/jobs?filter=all&per_page=100`]; }), 'verlauf-nicht-lesbar'],
-    ['4g Liste kein JSON', fall([], [], sz => { sz.antworten[PFAD_LAEUFE] = roh('{'); }), 'verlauf-nicht-lesbar'],
-    // 5. Versuchszaehler und API widerspruechlich
-    ['5 attempts/2 liefert run_attempt 1', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT], [VJ, S_ABGELEHNT]] }], [], sz => { aendere(sz, `${R}/actions/runs/${ANDERER}/attempts/2`, b => { b.run_attempt = 1; }); }), 'verlauf-widerspruch'],
-    ['5b attempts liefert anderen Lauf', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { aendere(sz, `${R}/actions/runs/${ANDERER}/attempts/1`, b => { b.id = EIGEN; }); }), 'verlauf-widerspruch'],
-    ['5c Job mit falschem run_attempt', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT], [VJ, S_ABGELEHNT]] }], [], sz => { aendere(sz, `${R}/actions/runs/${ANDERER}/attempts/2/jobs?per_page=100`, b => { b.jobs[0].run_attempt = 1; }); }), 'verlauf-widerspruch'],
-    ['5d total_count der Jobs ungleich Laenge', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { aendere(sz, `${R}/actions/runs/${ANDERER}/attempts/1/jobs?per_page=100`, b => { b.total_count = 3; }); }), 'verlauf-widerspruch'],
-    ['5e total_count der Laeufe ungleich Laenge', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { aendere(sz, PFAD_LAEUFE, b => { b.total_count = 3; }); }), 'verlauf-unvollstaendig'],
-    ['5f eigener Lauf fehlt in der Liste', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { aendere(sz, PFAD_LAEUFE, b => { b.workflow_runs.shift(); b.total_count = 1; }); }), 'verlauf-widerspruch'],
-    ['5g zwei Schrankenjobs success in einem Versuch', fall([{ id: ANDERER, versuche: [[S_OK(PR, KOPF2), S_OK(PR, KOPF2)]] }]), 'verlauf-widerspruch'],
-    ['5h Schrankenzeile fehlt im Log', fall([{ id: ANDERER, versuche: [[VJ, { name: 'schranke', conclusion: 'success', log: '2026-11-25T08:00:01.2000000Z nichts\n' }]] }]), 'verlauf-widerspruch'],
-    ['5i Schrankenzeile ungueltig', fall([{ id: ANDERER, versuche: [[VJ, { name: 'schranke', conclusion: 'success', log: schrankeLog().replace(' freigegeben\n', ' freigegeben x\n') }]] }]), 'verlauf-widerspruch'],
-    ['5j zwei Schrankenzeilen', fall([{ id: ANDERER, versuche: [[VJ, { name: 'schranke', conclusion: 'success', log: schrankeLog(PR, KOPF2) + schrankeLog(PR, KOPF2) }]] }]), 'verlauf-widerspruch'],
-    ['5k Versuchszahl in der Liste ungueltig', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => { aendere(sz, PFAD_LAEUFE, b => { b.workflow_runs[1].run_attempt = 0; }); }), 'verlauf-widerspruch'],
-    // 6. aelterer Erfolg fehlt in der Abfrage des Versuchs, erscheint aber in filter=all
-    ['6 Erfolg nur in filter=all', fall([{ id: ANDERER, versuche: [[VJ, S_OK()], [VJ, S_ABGELEHNT]] }], [], sz => {
-      aendere(sz, `${R}/actions/runs/${ANDERER}/attempts/1/jobs?per_page=100`, b => { b.jobs = b.jobs.filter(j => j.name !== 'schranke'); b.total_count = b.jobs.length; });
-    }), 'verlauf-widerspruch'],
-    ['6b Erfolg in der Versuchsabfrage als abgelehnt, in filter=all erfolgreich', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => {
-      aendere(sz, `${R}/actions/runs/${ANDERER}/jobs?filter=all&per_page=100`, b => { b.jobs.find(j => j.name === 'schranke').conclusion = 'success'; });
-    }), 'verlauf-widerspruch'],
-    ['6c filter=all mit Job aus einem hoeheren Versuch', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => {
-      aendere(sz, `${R}/actions/runs/${ANDERER}/jobs?filter=all&per_page=100`, b => { b.jobs.push({ id: 1, name: 'schranke', run_attempt: 2, status: 'completed', conclusion: 'success' }); b.total_count += 1; });
-    }), 'verlauf-widerspruch'],
-    ['6f filter=all mit abgelehntem Job aus einem hoeheren Versuch', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => {
-      aendere(sz, `${R}/actions/runs/${ANDERER}/jobs?filter=all&per_page=100`, b => { b.jobs.push({ id: 2, name: 'schranke', run_attempt: 2, status: 'completed', conclusion: 'failure' }); b.total_count += 1; });
-    }), 'verlauf-widerspruch'],
-    ['6d filter=all total_count ungleich Laenge', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT]] }], [], sz => {
-      aendere(sz, `${R}/actions/runs/${ANDERER}/jobs?filter=all&per_page=100`, b => { b.total_count += 1; });
-    }), 'verlauf-widerspruch'],
-    ['6e eigener frueherer Erfolg nur in filter=all', fall([], [[VJ, S_OK()]], sz => {
-      aendere(sz, `${R}/actions/runs/${EIGEN}/attempts/1/jobs?per_page=100`, b => { b.jobs = b.jobs.filter(j => j.name !== 'schranke'); b.total_count = b.jobs.length; });
-    }), 'verlauf-widerspruch'],
-    // 8. Grenzen und Parallelitaet
-    ['8 mehr als 100 Laeufe', fall([], [], sz => { aendere(sz, PFAD_LAEUFE, b => { b.total_count = 101; }); }), 'zu-viele-laeufe'],
-    ['8b anderer Lauf waiting', fall([{ id: ANDERER, status: 'waiting', versuche: [[VJ]] }]), 'parallel-lauf'],
-    ['8c anderer Lauf in_progress', fall([{ id: ANDERER, status: 'in_progress', versuche: [[VJ]] }]), 'parallel-lauf'],
-    ['8d anderer Lauf requested', fall([{ id: ANDERER, status: 'requested', versuche: [[VJ]] }]), 'parallel-lauf'],
-    ['8e ueber 400 Abrufe', fall(Array.from({ length: 99 }, (_, i) => ({ id: 45700000001 + i, versuche: [[VJ, S_ABGELEHNT], [VJ, S_UEBERSPRUNGEN], [VJ_ROT]] }))), 'zu-viele-abfragen'],
+    ['bereits bewertet', mit(BEWERTET), 'bereits-bewertet'],
+    ['Kommentare nicht lesbar', mit({ ausgabe: 'kommentare-nicht-lesbar\n', code: 1 }), 'kommentare-nicht-lesbar'],
+    ['zu viele Kommentare', mit({ ausgabe: 'zu-viele-kommentare\n', code: 1 }), 'zu-viele-kommentare'],
+    ['Eingabe ungueltig', mit({ ausgabe: 'eingabe-ungueltig\n', code: 1 }), 'bewertung-unklar'],
+    ['interner Fehler', mit({ ausgabe: 'interner-fehler\n', code: 1 }), 'bewertung-unklar'],
+    ['keine Ausgabe, Exitcode 1', mit({ ausgabe: '', code: 1 }), 'bewertung-unklar'],
+    ['frei mit Exitcode 1', mit({ ausgabe: 'frei\n', code: 1 }), 'bewertung-unklar'],
+    ['bereits-bewertet mit Exitcode 0', mit({ ausgabe: 'bereits-bewertet\n', code: 0 }), 'bewertung-unklar'],
+    ['frei mit Zusatz', mit({ ausgabe: 'frei x\n', code: 0 }), 'bewertung-unklar'],
+    ['frei zweimal', mit({ ausgabe: 'frei\nfrei\n', code: 0 }), 'bewertung-unklar'],
+    ['leer mit Exitcode 0', mit({ ausgabe: '', code: 0 }), 'bewertung-unklar'],
+    ['Aufruf ungueltig (Exitcode 2)', mit({ ausgabe: 'aufruf-ungueltig\n', code: 2 }), 'bewertung-unklar'],
+    ['Grund mit Zeilenumbruch davor', mit({ ausgabe: '\nbereits-bewertet\n', code: 1 }), 'bewertung-unklar'],
   ];
-  await pruefeFaelle(faelle.map(([w, sz, g]) => [w, sz, g, quelle2]));
+  await pruefeFaelle(faelle);
+  const r = await alle(faelle, ([, sz]) => vorjob(sz));
+  faelle.forEach(([was], k) => assert.deepEqual(nodeAufrufe(r[k]), [['NODE', 'scripts/agent-ki-bewertung.mjs', 'vorpruefen', `pr=${PR}`, `kopf=${KOPF}`]], was));
 
-  // 3. frueherer Versuch abgelehnt oder uebersprungen: gruen. 7. gleicher PR, neuer Kopf: gruen. Fremder PR: gruen.
-  const gruen = [
-    ['3 eigener Versuch 1 abgelehnt', fall([], [[VJ, S_ABGELEHNT]])],
-    ['3b eigener Versuch 1 uebersprungen (Vorjob rot)', fall([], [[VJ_ROT, S_UEBERSPRUNGEN]])],
-    ['3c anderer Lauf abgelehnt und uebersprungen', fall([{ id: ANDERER, versuche: [[VJ, S_ABGELEHNT], [VJ_ROT, S_UEBERSPRUNGEN]] }])],
-    ['3d anderer Lauf abgebrochen', fall([{ id: ANDERER, versuche: [[VJ, { name: 'schranke', conclusion: 'cancelled' }]] }])],
-    ['7 gleicher PR, neuer Kopf', fall([{ id: ANDERER, versuche: [[VJ, S_OK(PR, KOPF2)]] }], [[VJ, S_OK(PR, KOPF2)]])],
-    ['7b anderer PR, gleicher Kopf', fall([{ id: ANDERER, versuche: [[VJ, S_OK(PR + 1, KOPF)]] }])],
-    ['8f anderer Lauf queued (wartet in der Gruppe)', fall([{ id: ANDERER, status: 'queued', versuche: [[]] }])],
-    ['8g 60 fruehere Laeufe unter 400 Abrufen', fall(Array.from({ length: 60 }, (_, i) => ({ id: 45700000001 + i, versuche: [[VJ, S_ABGELEHNT], [VJ_ROT]] })))],
-  ];
-  const r = await alle(gruen, ([, sz]) => vorjob(sz));
-  gruen.forEach(([was], k) => istGruen(r[k], was));
-  // Muss-Treffer: im Fall 3 wurde der eigene fruehere Versuch wirklich gelesen.
-  assert.ok(r[0].protokoll.some(z => z.at(-1) === `${R}/actions/runs/${EIGEN}/attempts/1/jobs?per_page=100`));
-  assert.ok(!r[0].protokoll.some(z => z.at(-1) === `${R}/actions/runs/${EIGEN}/attempts/2/jobs?per_page=100`), 'laufender eigener Versuch nicht als frueher gewertet');
+  // Muss-Treffer: "frei" mit Exitcode 0, auch ohne Zeilenende.
+  istGruen(await vorjob(grundfall()), 'frei');
+  istGruen(await vorjob(mit({ ausgabe: 'frei', code: 0 })), 'frei ohne Zeilenende');
 });
 
 test('KI-Schranke: aufraeumen', () => {
