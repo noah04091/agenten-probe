@@ -631,7 +631,7 @@ test('Profil: fehlt, inaktiv, Symlink, ausfuehrbar, leer, zu gross, manipulierte
   resolveRejects(withCommit({ 'agent-profiles/js-rechner.json': '' }), 'auftrag-profil-groesse');
   resolveRejects(withCommit({ 'agent-profiles/js-rechner.json': 'x'.repeat(8193) }), 'auftrag-profil-groesse');
 
-  // Paket B: das echte Profil traegt jetzt 1.25; eindeutig ist nur ein anderer Wert.
+  // Paket B: 1.2 weicht von 1.5 (main) und von 1.25 (Profil-PR) ab, das Profil bleibt also eindeutig.
   const unique = profileWith({ budget_usd: 1.2 });
   assert.notEqual(unique.toString(), RECHNER_BYTES.toString(), 'Muss-Treffer: Profil weicht vom echten ab');
   const commit = commitWith({ 'agent-profiles/js-rechner.json': unique });

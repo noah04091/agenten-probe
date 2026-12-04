@@ -130,8 +130,8 @@ const RECHNE_TEST = [
 // Vorlage unter test/fixtures, gebunden an dieselbe Blob-ID. So bleibt das Szenario gleich, wenn
 // main das Profil aktiviert oder das Textmodul erweitert. Fehlt oder weicht die Vorlage ab, scheitert
 // das Laden der Testdatei.
-// Paket B: Ebenso js-rechner (budget_usd 1.5, Blob acb982e0) unter a6-js-rechner-vorlage, weil main das Budget auf
-// 1.25 senkt. Das Szenario bleibt damit unveraendert.
+// Paket B: Ebenso js-rechner (budget_usd 1.5, Blob acb982e0) unter a6-js-rechner-vorlage, damit eine spaetere
+// Profilaenderung auf main (Budget) das Szenario nicht veraendert.
 const JS_TEXT_VORLAGE = Object.freeze({
   'agent-profiles/js-rechner.json': ['a6-js-rechner-vorlage', 'js-rechner.json.vorlage'],
   'agent-profiles/js-text.json': ['a6-js-text-vorlage', 'js-text.json.vorlage'],

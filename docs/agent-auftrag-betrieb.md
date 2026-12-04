@@ -146,7 +146,7 @@ Nur in dieser Reihenfolge, nie automatisch:
 
 | Punkt | Was zu tun ist |
 |---|---|
-| Modellkosten | Deckel je Lauf im Profil (`budget_usd`, heute 1,25 $ für `js-rechner` und 1,00 $ für `js-text`). Kosten stehen im Log von Job 1 (`Claude beendet: … Kosten`). Ein Ausgabenlimit auf dem Anthropic-Schlüssel ist offene Entscheidung 9 im Masterplan |
+| Modellkosten | Deckel je Lauf im Profil (`budget_usd` in `agent-profiles/<id>.json`, höchstens die Policy-Grenze `max_budget_usd`). Kosten stehen im Log von Job 1 (`Claude beendet: … Kosten`). Ein Ausgabenlimit auf dem Anthropic-Schlüssel ist offene Entscheidung 9 im Masterplan |
 | Anthropic-Schlüssel | `ANTHROPIC_API_KEY` im Environment `claude-bot` läuft laut Noah am **02.12.2026** ab (W1). Danach scheitert Job 1 |
 | Bot-Token | Token von `noah04091-agent` läuft am **09.12.2026** ab (R7) |
 | App | GitHub-App `noah04091-agenten-probe-cloud-bot`; ihren privaten Schlüssel im Environment nur der Eigentümer |
