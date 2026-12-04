@@ -1,6 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { addiere, subtrahiere, multipliziere, hoch, dividiere } = require('../src/rechne');
+const { addiere, subtrahiere, multipliziere, hoch, dividiere, mittelwert } = require('../src/rechne');
+
+test('mittelwert entspricht (a + b) / 2', () => {
+  assert.strictEqual(mittelwert(2, 4), 3);
+  assert.strictEqual(mittelwert(-1, 1), 0);
+  assert.strictEqual(mittelwert(1, 2), 1.5);
+  assert.strictEqual(mittelwert(0.1, 0.2), (0.1 + 0.2) / 2);
+  assert.strictEqual(mittelwert(Number.MAX_VALUE, Number.MAX_VALUE), Infinity);
+  assert.strictEqual(Number.isNaN(mittelwert(Infinity, -Infinity)), true);
+});
 
 test('dividiere entspricht a / b', () => {
   assert.strictEqual(dividiere(10, 4), 2.5);

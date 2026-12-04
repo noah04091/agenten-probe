@@ -24,7 +24,11 @@ function dividiere(a, b) {
   return a / b;
 }
 
-module.exports = { addiere, subtrahiere, multipliziere, hoch, dividiere };
+function mittelwert(a, b) {
+  return (a + b) / 2;
+}
+
+module.exports = { addiere, subtrahiere, multipliziere, hoch, dividiere, mittelwert };
 
 // T14
 // T16 a
