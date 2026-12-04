@@ -25,7 +25,9 @@ const WF = lies('entwurf/a6-p1/agent-auftrag.yml');
 // A6_PROTOKOLL_SHA256 der globalen Umgebung prueft; der Live-Teil aendert sich also gewollt in genau dieser Zeile
 // (Beleg: Test 'Protokollkorrektur 2b' in a6-k1-nachweis.test.mjs). Bisher (main 27c7989 bis 42654a4):
 // 65c642af5f55133a7d4ab5866b231d107e933ea1e75626a512feafc895b9f303.
-const LIVE_VORN_MAIN_SHA256 = '5b044704f48f7f2ef356d6315059a65073efb5b2d19ee69eb53e4416899fe199';
+// Paket B: neue concurrency-Gruppe im Kopf (bisher 5b044704f48f7f2ef356d6315059a65073efb5b2d19ee69eb53e4416899fe199);
+// dass nur der Gruppenblock abweicht, belegt der Test 'Paket B' in a6-k1-nachweis.test.mjs.
+const LIVE_VORN_MAIN_SHA256 = '62b44367a13daf1b98041ac74752a644a8d4425cb1d43fa720ab52151024119e';
 const LIVE_SAMMEL_SHA256 = '437b6cddaac1291e463a009980a26af91a997f65df35c28f347a24b104415ac7';
 const TRENNER = '  # -------------------------------------------------------------------------------------------------\n';
 

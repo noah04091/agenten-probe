@@ -40,8 +40,8 @@ automatisch. Bei einem PR laufen statt der Live-Jobs die Generalprobe-Jobs; dere
   Abbruchcode hängt davon ab, welche Prüfung zuerst anschlägt. Möglich sind unter anderem
   `auftrag-issue-geaendert`, `auftrag-label-start-fehlt` (bei entferntem Startlabel, so in NF3),
   `auftrag-freigabe-entzogen` und `auftrag-profil-label-geaendert`.
-- Während eines Live-Laufs im ganzen Repository keine Labels setzen. Jedes `labeled`-Ereignis erzeugt einen
-  Lauf in derselben Gruppe `agent-auftrag-live` (Abschnitt 7).
+- Während eines Live-Laufs an demselben Issue kein weiteres `bot-auftrag` setzen: Läufe eines Issues teilen die
+  Gruppe `agent-auftrag-live-<ISSUE>` (Abschnitt 7). Andere Labels laufen je Lauf in einer eigenen Gruppe.
 - Environment `claude-bot` mit `ANTHROPIC_API_KEY` und dem App-Schlüssel, Pflichtprüfer nur `noah04091`,
   nur Zweig `main`. Ablaufdaten siehe Abschnitt 7.
 
@@ -77,7 +77,7 @@ melden einen Fehler als genau eine Zeile `A6-FEHLER <code>`, die Shell-Schritte 
 |---|---|---|
 | Auftrag nicht angenommen (Job 0 rot) | Log Job 0, Schritt „Auftrag pruefen“ | `auftrag-label-profil-fehlt`, `auftrag-profil-inaktiv`, `auftrag-freigabe-fremd`, `auftrag-freigaben-grenze`, `auftrag-issue-pr`, `auftrag-abnahme`, `auftrag-issue-geschlossen` (Issue geschlossen) |
 | Lauf ohne Live-Jobs | Lauf in der Liste: `gh run list -R noah04091/agenten-probe --workflow agent-auftrag.yml` | anderes Label als `bot-auftrag` gesetzt: alle Jobs übersprungen, `agent-auftrag-sammel` rot, das ist erwartet |
-| Kein Lauf zu sehen | Liste der Läufe wie oben | Workflow deaktiviert; Lauf wartet in der Gruppe `agent-auftrag-live` oder wurde dort durch einen neueren ersetzt (Abschnitt 7) |
+| Kein Lauf zu sehen | Liste der Läufe wie oben | Workflow deaktiviert; Lauf wartet in der Gruppe `agent-auftrag-live-<ISSUE>` oder wurde dort durch einen neueren Lauf desselben Issues ersetzt (Abschnitt 7) |
 | Claude nicht gestartet (Job 1 rot in 1a) | Log Job 1, Schritt „Job 1a“ | `auftrag-label-start-fehlt` (Startlabel entzogen), `auftrag-freigabe-entzogen`, `auftrag-freigabe-abgelaufen`, `auftrag-issue-geaendert`, `live-main-geaendert`, `live-branch-vorhanden`, `live-pr-vorhanden`, `job-live-bindung` |
 | Claude lief, kein Paket (Job 1 rot nach Claude) | Log Job 1, Zeilen `A6-PROTOKOLL`, `A6-WERKZEUG`, `A6-DIAGNOSE`, `Claude beendet` | `paket-unveraendert` (mindestens eine Profildatei unverändert; jede muss geändert sein), `A6-CLAUDE <grund>` |
 | Datei- oder Profilgrenze verletzt | Log Job 1: Schritt „Sicht nach Claude pruefen“ (`A6-SICHT …`) und Job 1b (`paket-*`, `job-paket-*`) | Zugriffe außerhalb zeigt `A6-WERKZEUG … ausserhalb` |
@@ -146,13 +146,13 @@ Nur in dieser Reihenfolge, nie automatisch:
 
 | Punkt | Was zu tun ist |
 |---|---|
-| Modellkosten | Deckel je Lauf im Profil (`budget_usd`, heute 1,50 $ und 1,00 $). Kosten stehen im Log von Job 1 (`Claude beendet: … Kosten`). Ein Ausgabenlimit auf dem Anthropic-Schlüssel ist offene Entscheidung 9 im Masterplan |
+| Modellkosten | Deckel je Lauf im Profil (`budget_usd`, heute 1,25 $ für `js-rechner` und 1,00 $ für `js-text`). Kosten stehen im Log von Job 1 (`Claude beendet: … Kosten`). Ein Ausgabenlimit auf dem Anthropic-Schlüssel ist offene Entscheidung 9 im Masterplan |
 | Anthropic-Schlüssel | `ANTHROPIC_API_KEY` im Environment `claude-bot` läuft laut Noah am **02.12.2026** ab (W1). Danach scheitert Job 1 |
 | Bot-Token | Token von `noah04091-agent` läuft am **09.12.2026** ab (R7) |
 | App | GitHub-App `noah04091-agenten-probe-cloud-bot`; ihren privaten Schlüssel im Environment nur der Eigentümer |
 | Profile und Abnahmen | nur per PR auf `main`; Profiländerungen getrennt von anderen Änderungen (Trennregel in `schutz.yml`) |
 | CI und Wachen | alle vier Pflichtchecks; die Wache `test/a8-einziger-agentenpfad.test.mjs` erlaubt genau sechs Workflows (seit B2.1 dazu `agent-pruefer.yml`, seit B2.3a `agent-pruefer-ki.yml`, beide mit eigenen Regeln) und nur einen Agentenpfad. Wachen nie abschwächen, um rote Checks zu beseitigen |
-| Gleichzeitigkeit | immer nur ein Lauf aus Issue-Ereignissen (Gruppe `agent-auftrag-live`, ohne Abbruch); dazu zählt **jedes** `labeled`-Ereignis im Repository. Ein weiterer Lauf wartet; GitHub ersetzt dabei einen schon wartenden durch den neueren. Ein so verdrängter `bot-auftrag`-Lauf hat seine Startfreigabe trotzdem verbraucht (aus dem Verhalten von GitHub abgeleitet, nicht live erprobt). Deshalb während eines Laufs keine Labels setzen |
+| Gleichzeitigkeit | seit Paket B je Issue eine Gruppe `agent-auftrag-live-<ISSUE>` nur für `bot-auftrag`, ohne Abbruch; Aufträge zu verschiedenen Issues laufen parallel. Jedes andere Label läuft in einer eigenen Gruppe nur für diesen Lauf und verdrängt keinen wartenden Auftrag. Ein zweites `bot-auftrag` an demselben Issue wartet; GitHub ersetzt dabei einen schon wartenden durch den neueren, und der verdrängte hat seine Startfreigabe trotzdem verbraucht (aus dem Verhalten von GitHub abgeleitet, nicht live erprobt). Wartet ein Lauf länger als 60 Minuten, scheitert er an `auftrag-freigabe-abgelaufen`. Ein Merge auf `main` während eines Laufs stoppt ihn mit `live-main-geaendert`, auch wenn er einen anderen Auftrag betrifft |
 | Historische Workflow-Einträge | GitHub führt `code-pilot-start-diagnose.yml` noch als Eintrag, ohne Datei auf einem Zweig; nicht ausführbar. Alte Workflow-Dateien liegen noch auf `wp/28-…`, `wp/35-…` und dem Zweig von PR #96, ohne greifenden Auslöser |
 | Regelmäßige Prüfung | monatlich: `gh run list -R noah04091/agenten-probe --limit 20`, offene Draft-PRs, Zweige `wp/*`, Ablaufdaten oben, dass `CODE_PILOT_ENABLED` nicht gesetzt ist |
 
@@ -255,10 +255,12 @@ nicht erwartet hast, wird abgelehnt.
 **Von Hand anstoßen** (nur `noah04091`, nur auf `main`):
 `gh workflow run agent-pruefer-ki.yml -R noah04091/agenten-probe --ref main -f lauf=<LAUF der Vorprüfung> -f versuch=<VERSUCH>`
 
-**Gleichzeitigkeit:** eine Gruppe für den ganzen Workflow (`agent-pruefer-ki`, ohne Abbruch). Ein Lauf, der auf die
-Freigabe wartet, hält die Gruppe; ein zweiter wartet dahinter. **Hinweis H8** (nicht gemessen): GitHub hält je Gruppe
-nur einen wartenden Lauf, ein dritter verdrängt den zweiten. Das ist kein Verlust: nicht freigegeben heißt nicht
-geprüft, ein erneuter Dispatch ist möglich. Ablehnen gibt die Gruppe frei.
+**Gleichzeitigkeit (seit Paket B):** eine Gruppe je Lauf (`agent-pruefer-ki-lauf-<LAUF>`), übersprungene Läufe
+verdrängen nichts. Der Job `schranke` hat eine Gruppe je PR (`agent-pruefer-ki-pr-<PR>`, ohne Abbruch): Bewertungen
+verschiedener PRs laufen parallel, zu einem PR nacheinander. Bestehen zwei Läufe zu demselben Kopf die Vorprüfung,
+findet der zweite in `bewerten` die Kommentar-Marke des ersten und ruft die KI nicht auf. **Hinweis H8** (nicht
+gemessen): GitHub hält je Gruppe nur einen wartenden Job, ein dritter verdrängt den zweiten. Das ist kein Verlust:
+nicht freigegeben heißt nicht geprüft, ein erneuter Dispatch ist möglich. Ablehnen gibt die Gruppe frei.
 
 **Grenzen:** Zwischen Vorjob und Freigabe kann sich etwas ändern (PR-Kopf, Environment). In B2.3a ist das folgenlos, weil
 nur eine Logzeile läuft. Vor B2.3b ist dieselbe Prüfung nach der Freigabe Pflicht. Ab mehr als 100 Läufen oder 400

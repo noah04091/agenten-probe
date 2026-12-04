@@ -727,7 +727,9 @@ test('Vertrag: Job 3 liest nur die festen Namen, kennt keine Ausgabedatei und ke
 // andere Fassung und jeder andere Workflow mit diesen Namen bleibt rot.
 // B1.2: neuer Stand mit den Berichtsschritten. Ohne sie ist er byte-gleich mit dem bisherigen Stand
 // d5bb6eaa3d16e2bd964c2466b8c2befa343c751703d0c8961d0b7026700eb20f (Ausschneide-Probe in a6-auftrag-workflow.test.mjs).
-const A6_WORKFLOW_SHA256 = '1136d41a25c18ba06fb32fcfc591b5e20a0cf52d0fcf92f65c9c872a1d38133d';
+// Paket B: neue concurrency-Gruppe je Issue (bisher 1136d41a25c18ba06fb32fcfc591b5e20a0cf52d0fcf92f65c9c872a1d38133d); ohne
+// die Berichtsschritte byte-gleich mit dem Entwurf 316990729ffa5e856bac220f04e28d0ce5794a34cdd3f7b5844c602abf4abed2.
+const A6_WORKFLOW_SHA256 = '61e7696c6bf92540d42bf2148a4ed90acea25cc20d71208ce779d3c89dc7ee6c';
 // B2.1: kontrollierte Ausnahme genau fuer agent-pruefer.yml mit genau diesem SHA-256 (Zeilenenden LF). Er ruft den
 // Integritaetspruefer auf, aber nie einen Job-Einstieg, kein App-Token und keinen Vergleichsschluessel.
 const A6_PRUEFER_WORKFLOW_SHA256 = '80dbc2cdfbe356531332ebfcf72185bc5bbcdc4368ffd52e13564fe7fd8fc493';

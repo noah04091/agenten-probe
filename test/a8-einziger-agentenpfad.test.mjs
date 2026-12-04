@@ -19,6 +19,8 @@
 // B2.3b-lite (KI-Bewertung): Vorjob zusaetzlich contents: read; Schrankenjob genau contents: read und pull-requests: write; je Job genau ein Checkout von main (gepinnt, ref
 // github.sha, ohne gespeicherte Zugangsdaten), sonst keine Action; GH_TOKEN genau im Vorjob und im Bewertungsschritt;
 // der Schluessel genau einmal, nur im Bewertungsschritt; Laufzeit des Schrankenjobs 5 Minuten.
+// Paket B (parallel): statt der globalen Gruppe eine Gruppe je Lauf (github.run_id) und im Schrankenjob eine Gruppe je PR,
+// beide ohne Abbruch; der Vorjob hat keine eigene Gruppe.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -200,6 +202,9 @@ const KI_B_KLAUSELN = [
 // uebernimmt den alten Vorjob samt altem Versuch und wird vor der Freigabeanfrage uebersprungen).
 const KI_SCHRANKE_ZUSATZ = " && needs.schranke_vorpruefung.result == 'success'"
   + " && needs.schranke_vorpruefung.outputs.versuch == format('{0}', github.run_attempt)";
+// Paket B: Workflow-Gruppe je Lauf, Job-Gruppe je PR nur im Schrankenjob, beide ohne Abbruch.
+const KI_GRUPPE_LAUF = '\nconcurrency:\n  group: agent-pruefer-ki-lauf-${{ github.run_id }}\n  cancel-in-progress: false\n';
+const KI_GRUPPE_PR = '\n    concurrency:\n      group: agent-pruefer-ki-pr-${{ needs.schranke_vorpruefung.outputs.pr }}\n      cancel-in-progress: false\n';
 const KI_VORJOB_AUSGABEN = ['quelle', 'auftrag', 'pr', 'kopf', 'versuch'].map(n => `${n}: \${{ steps.pruefung.outputs.${n} }}`);
 
 const KI_CLAUDE_ZEILEN =['          UMGEBUNG=claude-pruefer', '      name: claude-pruefer'];
@@ -250,12 +255,14 @@ function regelnKi(text) {
   if (JSON.stringify(an) !== JSON.stringify(['workflow_dispatch', 'workflow_run'])) v.push('ausloeser');
   if (text.split('\non:\n')[1]?.split('\n\n')[0] !== KI_ON) v.push('ausloeser-block');
   if (!/\npermissions: \{\}\n/.test(text) || (text.match(/^permissions:/gm) ?? []).length !== 1) v.push('rechte-oben');
-  if (!text.includes('\nconcurrency:\n  group: agent-pruefer-ki\n  cancel-in-progress: false\n') || (text.match(/concurrency:/g) ?? []).length !== 1) v.push('gruppe');
+  if (text.split(KI_GRUPPE_LAUF).length !== 2 || (text.match(/concurrency:/g) ?? []).length !== 2 || (text.match(/group:/g) ?? []).length !== 2
+    || (text.match(/cancel-in-progress: false\n/g) ?? []).length !== 2 || (text.match(/cancel-in-progress/g) ?? []).length !== 2) v.push('gruppe');
 
   const j = kiJobs(text);
   if (JSON.stringify(Object.keys(j)) !== JSON.stringify(['schranke_vorpruefung', 'schranke'])) v.push('jobs');
   const vor = j.schranke_vorpruefung ?? '';
   const sch = j.schranke ?? '';
+  if (sch.split(KI_GRUPPE_PR).length !== 2 || /concurrency:/.test(vor)) v.push('gruppe-schranke');
   const rechte = b => [...b.matchAll(/\n {4}permissions:(.*)\n((?: {6}.*\n)*)/g)].map(m => (m[2].trim() === '' ? [m[1].trim()] : m[2].trim().split('\n').map(z => z.trim())));
   if (JSON.stringify(rechte(vor)) !== JSON.stringify([['actions: read', 'contents: read', 'pull-requests: read']])) v.push('rechte-vorjob');
   if (JSON.stringify(rechte(sch)) !== JSON.stringify([['contents: read', 'pull-requests: write']])) v.push('rechte-schranke');
@@ -368,8 +375,14 @@ test('A8 (B2.3a): agent-pruefer-ki.yml haelt alle eigenen Regeln ein; jede Regel
     ['anderer Quellworkflow', text.replace('workflows: [Agent-Vorpruefung]', 'workflows: [Agent-Auftrag]'), 'ausloeser-block'],
     ['Eingabe versuch entfernt', text.replace('      versuch:\n        description: Versuch (run_attempt) dieses Laufs\n        required: true\n        type: string\n', ''), 'ausloeser-block'],
     ['Eingabe versuch optional', text.replace('Versuch (run_attempt) dieses Laufs\n        required: true', 'Versuch (run_attempt) dieses Laufs\n        required: false'), 'ausloeser-block'],
-    ['Gruppe pro Lauf', text.replace('  group: agent-pruefer-ki\n', '  group: agent-pruefer-ki-${{ github.run_id }}\n'), 'gruppe'],
-    ['cancel-in-progress true', text.replace('  cancel-in-progress: false\n', '  cancel-in-progress: true\n'), 'gruppe'],
+    ['globale Gruppe (alter Stand)', text.replace('  group: agent-pruefer-ki-lauf-${{ github.run_id }}\n', '  group: agent-pruefer-ki\n'), 'gruppe'],
+    ['Gruppe je Kopf statt je Lauf', text.replace('  group: agent-pruefer-ki-lauf-${{ github.run_id }}\n', '  group: agent-pruefer-ki-lauf-${{ github.sha }}\n'), 'gruppe'],
+    ['cancel-in-progress true', text.replace('\n  cancel-in-progress: false\n', '\n  cancel-in-progress: true\n'), 'gruppe'],
+    ['Job-Gruppe mit Abbruch', text.replace('      cancel-in-progress: false\n', '      cancel-in-progress: true\n'), 'gruppe'],
+    ['Job-Gruppe fehlt', text.replace(KI_GRUPPE_PR, '\n'), 'gruppe-schranke'],
+    ['Job-Gruppe global', text.replace('      group: agent-pruefer-ki-pr-${{ needs.schranke_vorpruefung.outputs.pr }}\n', '      group: agent-pruefer-ki-pr\n'), 'gruppe-schranke'],
+    ['Job-Gruppe je Kopf', text.replace('agent-pruefer-ki-pr-${{ needs.schranke_vorpruefung.outputs.pr }}', 'agent-pruefer-ki-pr-${{ needs.schranke_vorpruefung.outputs.kopf }}'), 'gruppe-schranke'],
+    ['Job-Gruppe auch im Vorjob', text.replace('    timeout-minutes: 5\n', '    timeout-minutes: 5\n    concurrency:\n      group: x\n'), 'gruppe-schranke'],
     ['pull_request ergaenzt', text.replace('\non:\n', '\non:\n  pull_request:\n    branches: [main]\n'), 'ausloeser'],
     ['issues ergaenzt', text.replace('\non:\n', '\non:\n  issues:\n    types: [labeled]\n'), 'ausloeser'],
     ['secrets.X', text.replace('A6_KI_EREIGNIS: ${{ github.event_name }}\n          A6_KI_LAUF', 'A6_KI_EREIGNIS: ${{ secrets.X }}\n          A6_KI_LAUF'), 'Secrets'],

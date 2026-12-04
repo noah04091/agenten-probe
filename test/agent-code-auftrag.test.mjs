@@ -631,9 +631,11 @@ test('Profil: fehlt, inaktiv, Symlink, ausfuehrbar, leer, zu gross, manipulierte
   resolveRejects(withCommit({ 'agent-profiles/js-rechner.json': '' }), 'auftrag-profil-groesse');
   resolveRejects(withCommit({ 'agent-profiles/js-rechner.json': 'x'.repeat(8193) }), 'auftrag-profil-groesse');
 
-  const unique = profileWith({ budget_usd: 1.25 });
+  // Paket B: das echte Profil traegt jetzt 1.25; eindeutig ist nur ein anderer Wert.
+  const unique = profileWith({ budget_usd: 1.2 });
+  assert.notEqual(unique.toString(), RECHNER_BYTES.toString(), 'Muss-Treffer: Profil weicht vom echten ab');
   const commit = commitWith({ 'agent-profiles/js-rechner.json': unique });
-  assert.equal(resolveOrder(input({ baseSha: commit })).budget_usd, 1.25);
+  assert.equal(resolveOrder(input({ baseSha: commit })).budget_usd, 1.2);
   corruptBlob(blobOf(commit, 'agent-profiles/js-rechner.json'), RECHNER_BYTES);
   resolveRejects(input({ baseSha: commit }), 'auftrag-profil-blob');
 });
