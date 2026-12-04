@@ -14,6 +14,8 @@ name: Agent-Pruefer-KI
 #   Er laeuft nur im selben Versuch wie ein bestandener Vorjob (Ausgabe versuch). Wird nur er erneut gestartet, traegt
 #   der uebernommene Vorjob den alten Versuch, und der Job wird vor der Freigabeanfrage uebersprungen.
 # Checkout nur von main (github.sha), nie vom PR, ohne gespeicherte Zugangsdaten. Keine Variable. Werte nur ueber env.
+# Gleichzeitigkeit (Paket B): eine Gruppe je Lauf, uebersprungene Laeufe verdraengen nichts. Der Job schranke hat eine
+# Gruppe je PR ohne Abbruch; vor dem bezahlten Aufruf prueft bewerten die Kommentar-Marke fuer diesen Kopf erneut.
 # Notabschaltung: diesen Workflow in GitHub deaktivieren und wartende Freigaben ablehnen (Betriebsdoku Abschnitt 5).
 
 on:
@@ -35,7 +37,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: agent-pruefer-ki
+  group: agent-pruefer-ki-lauf-${{ github.run_id }}
   cancel-in-progress: false
 
 defaults:
@@ -256,6 +258,9 @@ jobs:
     timeout-minutes: 5
     environment:
       name: claude-pruefer
+    concurrency:
+      group: agent-pruefer-ki-pr-${{ needs.schranke_vorpruefung.outputs.pr }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write
