@@ -125,29 +125,22 @@ const RECHNE_TEST = [
   '});',
 ].join('\n') + '\n';
 
-// Liest eine Datei des echten Repositorys und bindet sie an die Blob-ID von main.
-function mainBytes(pfad) {
-  const bytes = readFileSync(join(ROOT, ...pfad.split('/')));
-
-  if (gitBlobId(bytes) !== MAIN_BLOBS[pfad]) {
-    throw new Error(`${pfad} weicht von main ab`);
-  }
-
-  return bytes;
-}
 
 // Historischer Ausgangsstand von js-text (Profil inaktiv, Textmodul nur mit zeichenzahl) als feste
 // Vorlage unter test/fixtures, gebunden an dieselbe Blob-ID. So bleibt das Szenario gleich, wenn
 // main das Profil aktiviert oder das Textmodul erweitert. Fehlt oder weicht die Vorlage ab, scheitert
 // das Laden der Testdatei.
+// Paket B: Ebenso js-rechner (budget_usd 1.5, Blob acb982e0) unter a6-js-rechner-vorlage, damit eine spaetere
+// Profilaenderung auf main (Budget) das Szenario nicht veraendert.
 const JS_TEXT_VORLAGE = Object.freeze({
-  'agent-profiles/js-text.json': 'js-text.json.vorlage',
-  'src/text.js': 'text.js.vorlage',
-  'test/text.test.js': 'text.test.js.vorlage',
+  'agent-profiles/js-rechner.json': ['a6-js-rechner-vorlage', 'js-rechner.json.vorlage'],
+  'agent-profiles/js-text.json': ['a6-js-text-vorlage', 'js-text.json.vorlage'],
+  'src/text.js': ['a6-js-text-vorlage', 'text.js.vorlage'],
+  'test/text.test.js': ['a6-js-text-vorlage', 'text.test.js.vorlage'],
 });
 
 function vorlageBytes(pfad) {
-  const bytes = readFileSync(join(ROOT, 'test', 'fixtures', 'a6-js-text-vorlage', JS_TEXT_VORLAGE[pfad]));
+  const bytes = readFileSync(join(ROOT, 'test', 'fixtures', ...JS_TEXT_VORLAGE[pfad]));
 
   if (gitBlobId(bytes) !== MAIN_BLOBS[pfad]) {
     throw new Error(`Vorlage fuer ${pfad} weicht vom festen Stand ab`);
@@ -167,7 +160,7 @@ function fixedBytes(pfad, text) {
 }
 
 const ORIGINAL = Object.freeze({
-  'agent-profiles/js-rechner.json': mainBytes('agent-profiles/js-rechner.json'),
+  'agent-profiles/js-rechner.json': vorlageBytes('agent-profiles/js-rechner.json'),
   'agent-profiles/js-text.json': vorlageBytes('agent-profiles/js-text.json'),
   'src/rechne.js': fixedBytes('src/rechne.js', RECHNE_JS),
   'test/rechne.test.js': fixedBytes('test/rechne.test.js', RECHNE_TEST),

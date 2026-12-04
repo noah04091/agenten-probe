@@ -43,7 +43,26 @@ const JQ = spawnSync('jq', ['--version'], { encoding: 'utf8' }).status === 0;
 // der neue Auswerter braucht also den neuen Anker im Live-Pfad. Deshalb hier ausdruecklich der neue Soll-Hash
 // und keine Ausnahme fuer diese Zeile. Bisher (main 42654a4): 65c642af5f55133a7d4ab5866b231d107e933ea1e75626a512feafc895b9f303.
 // Dass gegenueber main genau diese eine Ankerzeile abweicht, belegt der Test 'Protokollkorrektur 2b' unten.
-const LIVE_VORN_SHA256 = '5b044704f48f7f2ef356d6315059a65073efb5b2d19ee69eb53e4416899fe199';
+// Paket B: Der Live-Teil aendert sich gewollt in der concurrency-Gruppe (je Issue nur fuer bot-auftrag, andere Labels je
+// Lauf). Bisher 5b044704f48f7f2ef356d6315059a65073efb5b2d19ee69eb53e4416899fe199; dass genau der Gruppenblock abweicht,
+// belegt der Test 'Paket B' unten.
+const LIVE_VORN_SHA256 = '62b44367a13daf1b98041ac74752a644a8d4425cb1d43fa720ab52151024119e';
+const LIVE_VORN_VOR_PAKET_B_SHA256 = '5b044704f48f7f2ef356d6315059a65073efb5b2d19ee69eb53e4416899fe199';
+const GRUPPE_VOR_PAKET_B = "concurrency:\n  group: ${{ github.event_name == 'issues' && 'agent-auftrag-live' || format('agent-auftrag-probe-{0}', github.event.pull_request.number) }}\n  cancel-in-progress: false\n";
+const GRUPPE_PAKET_B = [
+  '# Gleichzeitigkeit (Paket B): eine Gruppe je Issue nur fuer das Startlabel bot-auftrag, ohne Abbruch. Jedes andere',
+  '# Label laeuft in einer eigenen Gruppe nur fuer diesen Lauf und kann so keinen wartenden Auftrag verdraengen.',
+  '# Generalprobe unveraendert je PR.',
+  'concurrency:',
+  "  group: ${{ github.event_name == 'issues' && (github.event.label.name == 'bot-auftrag' && format('agent-auftrag-live-{0}', github.event.issue.number) || format('agent-auftrag-label-{0}', github.run_id)) || format('agent-auftrag-probe-{0}', github.event.pull_request.number) }}",
+  '  cancel-in-progress: false',
+  '',
+].join('\n');
+
+function mitGruppeVorPaketB(vorn) {
+  assert.equal(vorn.split(GRUPPE_PAKET_B).length, 2, 'Gruppenblock Paket B nicht genau einmal');
+  return vorn.replace(GRUPPE_PAKET_B, () => GRUPPE_VOR_PAKET_B);
+}
 const LIVE_VORN_MAIN_42654A4_SHA256 = '65c642af5f55133a7d4ab5866b231d107e933ea1e75626a512feafc895b9f303';
 const PROTOKOLL_ANKER_MAIN = '  A6_PROTOKOLL_SHA256: 35125ef007c575419204559d5812d0901511457270828b0e8314657edf0c5e20\n';
 const PROTOKOLL_ANKER_NEU = '  A6_PROTOKOLL_SHA256: 2ab5e55bf22d5c6167e11bbe9daef7fc7a5cd0033440a5eb9b342ce8ba9334da\n';
@@ -135,7 +154,7 @@ test('K1 Trennung: Kopf, Umgebung, Job 0 bis 3 und Sammeljob sind byte-gleich mi
 });
 
 test('Protokollkorrektur 2b: der Live-Teil des Entwurfs weicht von main 42654a4 genau in der Ankerzeile A6_PROTOKOLL_SHA256 ab', () => {
-  const vorn = ohneTiefeJob2(mitProbeAnkerVonMain(liveTeile(WF).vorn));
+  const vorn = mitGruppeVorPaketB(ohneTiefeJob2(mitProbeAnkerVonMain(liveTeile(WF).vorn)));
   // Der neue Anker steht genau einmal, in der globalen Umgebung, und ist der SHA-256 des Auswerter-Entwurfs.
   const treffer = [...vorn.matchAll(/^ {2}A6_PROTOKOLL_SHA256: [0-9a-f]{64}\n/gm)];
   assert.equal(treffer.length, 1, 'Anker nicht genau einmal');
@@ -146,12 +165,24 @@ test('Protokollkorrektur 2b: der Live-Teil des Entwurfs weicht von main 42654a4 
   // Mit dem alten Anker an derselben Stelle ist der Live-Teil byte-gleich mit main 42654a4. Jede weitere
   // Aenderung im Live-Teil faellt hier und beim Soll-Hash oben auf.
   assert.equal(sha256(vorn.replace(PROTOKOLL_ANKER_NEU, PROTOKOLL_ANKER_MAIN)), LIVE_VORN_MAIN_42654A4_SHA256);
-  assert.equal(sha256(vorn), LIVE_VORN_SHA256);
+  assert.equal(sha256(vorn), LIVE_VORN_VOR_PAKET_B_SHA256);
   // Zeilenweise: gleiche Zeilenzahl, genau eine abweichende Zeile.
   const neu = vorn.split('\n');
   const alt = vorn.replace(PROTOKOLL_ANKER_NEU, PROTOKOLL_ANKER_MAIN).split('\n');
   assert.equal(neu.length, alt.length);
   assert.deepEqual(neu.flatMap((z, i) => (z === alt[i] ? [] : [z])), [PROTOKOLL_ANKER_NEU.trimEnd()]);
+});
+
+test('Paket B: der Live-Teil weicht vom Stand davor genau im Gruppenblock ab, Entwurf und geschuetzte Datei gleich', () => {
+  const ent = ohneTiefeJob2(mitProbeAnkerVonMain(liveTeile(WF).vorn));
+  assert.equal(sha256(ent), LIVE_VORN_SHA256);
+  assert.equal(sha256(mitGruppeVorPaketB(ent)), LIVE_VORN_VOR_PAKET_B_SHA256, 'ausser der Gruppe weitere Abweichung');
+  const ist = ohneTiefeJob2(mitProbeAnkerVonMain(liveTeile(ohneBericht(lies('.github/workflows/agent-auftrag.yml'))).vorn));
+  assert.equal(sha256(mitGruppeVorPaketB(ist)), LIVE_VORN_VOR_PAKET_B_SHA256);
+  // Gegenprobe: eine weitere Aenderung im Live-Teil faellt trotz Rueckfuehrung der Gruppe auf.
+  const weitere = ent.replace('\npermissions: {}\n', '\npermissions: read-all\n');
+  assert.notEqual(weitere, ent, 'Muss-Treffer: die Gegenprobe aendert den Live-Teil');
+  assert.notEqual(sha256(mitGruppeVorPaketB(weitere)), LIVE_VORN_VOR_PAKET_B_SHA256);
 });
 
 // ---------------------------------------------------------------------------

@@ -26,8 +26,11 @@ on:
 
 permissions: {}
 
+# Gleichzeitigkeit (Paket B): eine Gruppe je Issue nur fuer das Startlabel bot-auftrag, ohne Abbruch. Jedes andere
+# Label laeuft in einer eigenen Gruppe nur fuer diesen Lauf und kann so keinen wartenden Auftrag verdraengen.
+# Generalprobe unveraendert je PR.
 concurrency:
-  group: ${{ github.event_name == 'issues' && 'agent-auftrag-live' || format('agent-auftrag-probe-{0}', github.event.pull_request.number) }}
+  group: ${{ github.event_name == 'issues' && (github.event.label.name == 'bot-auftrag' && format('agent-auftrag-live-{0}', github.event.issue.number) || format('agent-auftrag-label-{0}', github.run_id)) || format('agent-auftrag-probe-{0}', github.event.pull_request.number) }}
   cancel-in-progress: false
 
 defaults:

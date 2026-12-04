@@ -233,6 +233,44 @@ test('Marke zaehlt nur von github-actions[bot] (Typ Bot), nur als erste Zeile un
   }
 });
 
+// Paket B: Zwei Laeufe fuer denselben PR und Kopf bestehen beide die Vorpruefung, der Job schranke laeuft je PR
+// nacheinander. Der zweite sieht in bewerten Schritt 2 die Marke des ersten: kein KI-Aufruf, kein Kommentar.
+test('Paket B: zweiter Lauf fuer denselben Kopf findet die Marke vor dem bezahlten Aufruf, kein KI-Aufruf und kein Kommentar', async () => {
+  const frei = attrappe({ [`GET ${P_KOMMENTARE(1)}`]: [() => json(200, [])] });
+  assert.deepEqual(await vorpruefen({ env: ENV, fetch: frei.fetch }), { code: 0, ausgabe: 'frei' }, 'Vorjob des zweiten Laufs');
+  assert.deepEqual(await vorpruefen({ env: ENV, fetch: frei.fetch }), { code: 0, ausgabe: 'frei' }, 'Vorjob des ersten Laufs');
+
+  const erster = attrappe(gutfall());
+  assert.equal((await bewerten({ env: ENV, fetch: erster.fetch })).code, 0);
+  assert.equal(kiAufrufe(erster.aufrufe).length, 1, 'Muss-Treffer: der erste Lauf ruft die KI');
+  const gepostet = JSON.parse(posts(erster.aufrufe)[0].body).body;
+
+  const fuell = Array.from({ length: 100 }, (_, k) => kommentar('noah04091', 'User', `Kommentar ${k}`));
+  for (const [was, routen] of [
+    ['Marke auf Seite 1', gutfall({ kommentare: [kommentar('github-actions[bot]', 'Bot', gepostet)] })],
+    ['Marke auf Seite 2', {
+      ...gutfall(),
+      [`GET ${P_KOMMENTARE(1)}`]: [() => json(200, fuell)],
+      [`GET ${P_KOMMENTARE(2)}`]: [() => json(200, [kommentar('github-actions[bot]', 'Bot', gepostet)])],
+    }],
+  ]) {
+    const zweiter = attrappe(routen);
+    const r = await bewerten({ env: ENV, fetch: zweiter.fetch });
+    assert.equal(r.zeile, `A6-KI-BEWERTUNG pr ${PR} kopf ${KOPF} ergebnis bereits-bewertet`, was);
+    assert.equal(r.code, 0, was);
+    assert.equal(kiAufrufe(zweiter.aufrufe).length, 0, `${was}: kein KI-Aufruf`);
+    assert.equal(posts(zweiter.aufrufe).length, 0, `${was}: kein Kommentar`);
+  }
+
+  // Gegenprobe: dieselbe Marke fuer einen anderen Kopf haelt den Lauf nicht auf.
+  const neu = pr({ head: { sha: KOPF2 } });
+  const andererKopf = attrappe(gutfall({ prVorher: neu, prNachher: neu, kommentare: [kommentar('github-actions[bot]', 'Bot', gepostet)] }));
+  const r = await bewerten({ env: { ...ENV, A6_KI_KOPF: KOPF2 }, fetch: andererKopf.fetch });
+  assert.equal(r.code, 0, r.zeile);
+  assert.equal(kiAufrufe(andererKopf.aufrufe).length, 1, 'neuer Kopf wird bewertet');
+  assert.equal(posts(andererKopf.aufrufe).length, 1, 'neuer Kopf bekommt einen Kommentar');
+});
+
 test('Vorpruefen: liest alle Seiten, nur GET; nicht lesbar und zu viele Seiten stoppen mit festem Grund', async () => {
   const fremd = Array.from({ length: 100 }, (_, i) => kommentar('noah04091', 'User', `Kommentar ${i}`));
   const zwei = attrappe({

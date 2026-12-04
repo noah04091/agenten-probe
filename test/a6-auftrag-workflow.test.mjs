@@ -28,7 +28,8 @@ const lies = pfad => readFileSync(join(ROOT, pfad), 'utf8').replace(/\r\n/g, '\n
 const sha256 = text => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
 
 // Genehmigter Stand des Workflow-Entwurfs (Zeilenenden LF). Jede Aenderung am Entwurf braucht diesen Wert neu.
-const A6_WORKFLOW_SHA256 = 'd5bb6eaa3d16e2bd964c2466b8c2befa343c751703d0c8961d0b7026700eb20f';
+// Paket B: neue Gruppe je Issue (bisher d5bb6eaa3d16e2bd964c2466b8c2befa343c751703d0c8961d0b7026700eb20f).
+const A6_WORKFLOW_SHA256 = '316990729ffa5e856bac220f04e28d0ce5794a34cdd3f7b5844c602abf4abed2';
 
 const ENTWURF = 'entwurf/a6-p1';
 const ZIELE = Object.freeze([
@@ -144,6 +145,47 @@ test('Entwurf: genau diese Jobs, Ereignisse issues.labeled und pull_request, ein
     assert.match(text, /^ {4}timeout-minutes: [0-9]+$/m, `${name} ohne timeout-minutes`);
     assert.match(text, /^ {4}permissions:/m, `${name} ohne eigene permissions`);
   }
+});
+
+// Paket B: Gruppe je Issue nur fuer das Startlabel bot-auftrag; jedes andere Label in einer eigenen Gruppe nur fuer
+// diesen Lauf; Generalprobe unveraendert je PR. Der Ausdruck wird wie in GitHub ausgewertet (&& und || liefern einen
+// Operanden, == vergleicht Zeichenketten ohne Gross- und Kleinschreibung, format ersetzt {0}).
+const GRUPPE_AUSDRUCK = "github.event_name == 'issues' && (github.event.label.name == 'bot-auftrag' && format('agent-auftrag-live-{0}', github.event.issue.number) || format('agent-auftrag-label-{0}', github.run_id)) || format('agent-auftrag-probe-{0}', github.event.pull_request.number)";
+
+function gruppeFuer(github, ausdruck = GRUPPE_AUSDRUCK) {
+  const js = ausdruck.replace(/ == /g, ' ==~ ').replace(/format\(/g, 'fmt(');
+  const auswerten = new Function('github', 'fmt', 'gleich', `return ${js.replace(/([\w.]+) ==~ ('[^']*')/g, 'gleich($1, $2)')};`);
+  const fmt = (vorlage, wert) => vorlage.replace('{0}', String(wert));
+  const gleich = (a, b) => typeof a === 'string' && a.toLowerCase() === b.toLowerCase();
+  return auswerten(github, fmt, gleich);
+}
+
+test('Paket B: Gruppe je Issue nur fuer bot-auftrag, jedes andere Label je Lauf, Generalprobe je PR, ohne Abbruch', () => {
+  assert.ok(WF.includes(`\nconcurrency:\n  group: \${{ ${GRUPPE_AUSDRUCK} }}\n  cancel-in-progress: false\n\n`), 'Gruppe nicht im genehmigten Wortlaut');
+  assert.equal((WF.match(/concurrency:/g) ?? []).length, 1);
+  assert.equal((WF.match(/cancel-in-progress/g) ?? []).length, 1);
+
+  const issue = (label, nummer, lauf) => ({ event_name: 'issues', run_id: lauf, event: { label: { name: label }, issue: { number: nummer } } });
+  // Muss-Treffer: der Startlabel-Lauf landet in der Gruppe seines Issues.
+  assert.equal(gruppeFuer(issue('bot-auftrag', 135, 9001)), 'agent-auftrag-live-135');
+  // Zwei Startlabels fuer dasselbe Issue warten in derselben Gruppe, ein anderes Issue laeuft daneben.
+  assert.equal(gruppeFuer(issue('bot-auftrag', 135, 9002)), 'agent-auftrag-live-135');
+  assert.equal(gruppeFuer(issue('bot-auftrag', 136, 9003)), 'agent-auftrag-live-136');
+  // Jedes andere Label: eigene Gruppe je Lauf, nie die eines Issues, auch nicht fuer dasselbe Issue.
+  const andere = [
+    gruppeFuer(issue('agent:js-text', 135, 9004)),
+    gruppeFuer(issue('agent:js-text', 135, 9005)),
+    gruppeFuer(issue('dokumentation', 136, 9006)),
+    gruppeFuer(issue('bot-auftrag-test', 135, 9007)),
+  ];
+  assert.deepEqual(andere, ['agent-auftrag-label-9004', 'agent-auftrag-label-9005', 'agent-auftrag-label-9006', 'agent-auftrag-label-9007']);
+  assert.ok(andere.every(g => !g.startsWith('agent-auftrag-live')));
+  // Generalprobe unveraendert je PR.
+  assert.equal(gruppeFuer({ event_name: 'pull_request', run_id: 9008, event: { pull_request: { number: 12 } } }), 'agent-auftrag-probe-12');
+  // Gegenprobe zur Auswertung: der alte Ausdruck legte jedes Label aller Issues in dieselbe Gruppe.
+  const alt = "github.event_name == 'issues' && 'agent-auftrag-live' || format('agent-auftrag-probe-{0}', github.event.pull_request.number)";
+  assert.equal(gruppeFuer(issue('dokumentation', 136, 9006), alt), 'agent-auftrag-live');
+  assert.equal(gruppeFuer(issue('bot-auftrag', 135, 9001), alt), 'agent-auftrag-live');
 });
 
 // P-4: Die Live-Jobs haben keinen Schalter mehr. Jede Bedingung ist vollstaendig festgelegt: nur issues auf

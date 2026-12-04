@@ -23,7 +23,7 @@ const WF_PFAD = join(ROOT, '.github', 'workflows', 'agent-pruefer-ki.yml');
 const FIXTURE = join(ROOT, 'test', 'fixtures', 'pruefer-ki', 'job-138457104840-lauf-45397511852.log');
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 // SHA-256 des genehmigten agent-pruefer-ki.yml (Zeilenenden LF). Jede andere Fassung ist rot.
-const A6_PRUEFER_KI_WORKFLOW_SHA256 = '17bfd51ff8f26fdd14f344e3bda5753f10aa0502d1425dfd15b64f82c42ec480';
+const A6_PRUEFER_KI_WORKFLOW_SHA256 = 'ecd6fdef9fe6dd6f373b993c51d37363a383b334e2af18ebaeeebe29fb9b143f';
 // SHA-256 des echten Logs (von Terminal 1 gelesen, Token maskiert).
 const FIXTURE_SHA256 = '5301f65865867d9259be674635e6103a8769c8a51155f8bec27e0df13fdd89a8';
 
