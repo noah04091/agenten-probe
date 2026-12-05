@@ -21,6 +21,7 @@
 // der Schluessel genau einmal, nur im Bewertungsschritt; Laufzeit des Schrankenjobs 5 Minuten.
 // Paket B (parallel): statt der globalen Gruppe eine Gruppe je Lauf (github.run_id) und im Schrankenjob eine Gruppe je PR,
 // beide ohne Abbruch; der Vorjob hat keine eigene Gruppe.
+// Pruefer-Auftragstext: Schrankenjob dazu issues: read (Auftragstext fuer die Bewertung), sonst keine Rechteaenderung.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -265,9 +266,9 @@ function regelnKi(text) {
   if (sch.split(KI_GRUPPE_PR).length !== 2 || /concurrency:/.test(vor)) v.push('gruppe-schranke');
   const rechte = b => [...b.matchAll(/\n {4}permissions:(.*)\n((?: {6}.*\n)*)/g)].map(m => (m[2].trim() === '' ? [m[1].trim()] : m[2].trim().split('\n').map(z => z.trim())));
   if (JSON.stringify(rechte(vor)) !== JSON.stringify([['actions: read', 'contents: read', 'pull-requests: read']])) v.push('rechte-vorjob');
-  if (JSON.stringify(rechte(sch)) !== JSON.stringify([['contents: read', 'pull-requests: write']])) v.push('rechte-schranke');
+  if (JSON.stringify(rechte(sch)) !== JSON.stringify([['contents: read', 'issues: read', 'pull-requests: write']])) v.push('rechte-schranke');
   // Genau ein Schreibrecht: pull-requests: write im Schrankenjob.
-  if ((text.match(/:\s*write\b|write-all|read-all/g) ?? []).length !== 1 || !sch.includes('\n    permissions:\n      contents: read\n      pull-requests: write\n')) v.push('schreibrecht');
+  if ((text.match(/:\s*write\b|write-all|read-all/g) ?? []).length !== 1 || !sch.includes('\n    permissions:\n      contents: read\n      issues: read\n      pull-requests: write\n')) v.push('schreibrecht');
   if ((text.match(/^\s*environment:/gm) ?? []).length !== 1 || !sch.includes('\n    environment:\n      name: claude-pruefer\n') || /environment:/.test(vor)) v.push('environment');
   if (!sch.includes('\n    needs: schranke_vorpruefung\n') || (text.match(/needs:/g) ?? []).length !== 1) v.push('needs');
   const bedingung = b => /\n {4}if: >-\n((?: {6}.*\n)+)/.exec(b)?.[1].replace(/\s+/g, ' ').trim();
@@ -351,8 +352,10 @@ test('A8 (B2.3a): agent-pruefer-ki.yml haelt alle eigenen Regeln ein; jede Regel
     ['zweiter Environment-Job', text.replace('    timeout-minutes: 5\n', '    timeout-minutes: 5\n    environment:\n      name: x\n'), 'environment'],
     ['Environment einzeilig', text.replace('    environment:\n      name: claude-pruefer\n', '    environment: claude-pruefer\n'), 'environment'],
     ['Schrankenjob mit zweitem Recht', text.replace('      pull-requests: write\n', '      pull-requests: write\n      actions: read\n'), 'rechte-schranke'],
-    ['Schrankenjob ohne Recht', text.replace('    permissions:\n      contents: read\n      pull-requests: write\n', '    permissions: {}\n'), 'rechte-schranke'],
-    ['Schrankenjob ohne contents', text.replace('      contents: read\n      pull-requests: write\n', '      pull-requests: write\n'), 'rechte-schranke'],
+    ['Schrankenjob ohne Recht', text.replace('    permissions:\n      contents: read\n      issues: read\n      pull-requests: write\n', '    permissions: {}\n'), 'rechte-schranke'],
+    ['Schrankenjob ohne contents', text.replace('      contents: read\n      issues: read\n      pull-requests: write\n', '      issues: read\n      pull-requests: write\n'), 'rechte-schranke'],
+    ['Schrankenjob ohne issues (alter Stand)', text.replace('      issues: read\n      pull-requests: write\n', '      pull-requests: write\n'), 'rechte-schranke'],
+    ['Schrankenjob issues: write', text.replace('      issues: read\n      pull-requests: write\n', '      issues: write\n      pull-requests: write\n'), 'schreibrecht'],
     ['Schrankenjob contents: write', text.replace('      pull-requests: write\n', '      pull-requests: write\n      contents: write\n'), 'schreibrecht'],
     ['Vorjob pull-requests: write', text.replace('      pull-requests: read\n', '      pull-requests: write\n'), 'schreibrecht'],
     ['Vorjob mit Schreibrecht', text.replace('      actions: read\n', '      actions: write\n'), 'schreibrecht'],

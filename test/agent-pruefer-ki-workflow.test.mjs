@@ -23,7 +23,8 @@ const WF_PFAD = join(ROOT, '.github', 'workflows', 'agent-pruefer-ki.yml');
 const FIXTURE = join(ROOT, 'test', 'fixtures', 'pruefer-ki', 'job-138457104840-lauf-45397511852.log');
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 // SHA-256 des genehmigten agent-pruefer-ki.yml (Zeilenenden LF). Jede andere Fassung ist rot.
-const A6_PRUEFER_KI_WORKFLOW_SHA256 = 'ecd6fdef9fe6dd6f373b993c51d37363a383b334e2af18ebaeeebe29fb9b143f';
+// Pruefer-Auftragstext: Schrankenjob zusaetzlich issues: read (bisher ecd6fdef9fe6dd6f373b993c51d37363a383b334e2af18ebaeeebe29fb9b143f).
+const A6_PRUEFER_KI_WORKFLOW_SHA256 = 'f7af807c3208e75a442330d9c3c499a51df9d30cf2c5c52bfb73a95031fd8117';
 // SHA-256 des echten Logs (von Terminal 1 gelesen, Token maskiert).
 const FIXTURE_SHA256 = '5301f65865867d9259be674635e6103a8769c8a51155f8bec27e0df13fdd89a8';
 
@@ -314,6 +315,33 @@ test('KI-Schranke: genehmigter Stand (Hash-Anker), Fixture unveraendert', { skip
   assert.equal(sha256(Buffer.from(WF(), 'utf8')), A6_PRUEFER_KI_WORKFLOW_SHA256, 'agent-pruefer-ki.yml ist nicht der genehmigte Stand');
   assert.equal(sha256(readFileSync(FIXTURE)), FIXTURE_SHA256, 'Fixture veraendert');
   assert.ok(!/\r/.test(readFileSync(WF_PFAD, 'utf8')), 'Zeilenenden LF');
+});
+
+// Pruefer-Auftragstext: das Bewertungsskript liest das Issue des Zweigs. Dafuer bekommt nur der Job schranke issues: read;
+// der Vorjob und die Rechte oben bleiben unveraendert.
+const jobRechte = block => [...block.matchAll(/\n {4}permissions:(.*)\n((?: {6}.*\n)*)/g)]
+  .map(m => (m[2].trim() === '' ? [m[1].trim()] : m[2].trim().split('\n').map(z => z.trim())));
+function issuesNurInSchranke(text) {
+  const j = jobs(text);
+  return JSON.stringify(jobRechte(j.schranke)) === JSON.stringify([['contents: read', 'issues: read', 'pull-requests: write']])
+    && JSON.stringify(jobRechte(j.schranke_vorpruefung)) === JSON.stringify([['actions: read', 'contents: read', 'pull-requests: read']])
+    && (text.match(/^ +issues: /gm) ?? []).length === 1 && /\npermissions: \{\}\n/.test(text) && (text.match(/^permissions:/gm) ?? []).length === 1;
+}
+
+test('Pruefer-Auftragstext: issues: read genau einmal und nur im Job schranke; Vorjob und Rechte oben unveraendert', { skip: OHNE_PATCH }, () => {
+  const text = WF();
+  assert.equal(issuesNurInSchranke(text), true);
+  const rot = [
+    ['ohne issues (alter Stand)', text.replace('      issues: read\n      pull-requests: write\n', '      pull-requests: write\n')],
+    ['issues: write', text.replace('      issues: read\n      pull-requests: write\n', '      issues: write\n      pull-requests: write\n')],
+    ['auch im Vorjob', text.replace('      contents: read\n      pull-requests: read\n', '      contents: read\n      issues: read\n      pull-requests: read\n')],
+    ['nur im Vorjob', text.replace('      issues: read\n      pull-requests: write\n', '      pull-requests: write\n').replace('      contents: read\n      pull-requests: read\n', '      contents: read\n      issues: read\n      pull-requests: read\n')],
+    ['oben', text.replace('\npermissions: {}\n', '\npermissions:\n  issues: read\n')],
+  ];
+  for (const [was, geaendert] of rot) {
+    assert.notEqual(geaendert, text, `${was}: Muss-Treffer, die Aenderung greift`);
+    assert.equal(issuesNurInSchranke(geaendert), false, was);
+  }
 });
 
 test('KI-Schranke: Schritt-Umgebung fest, GH_TOKEN nur im Vorjob und im Bewertungsschritt, kein Ausdruck im run-Text, Ausgaben nur aus dem Pruefschritt', { skip: OHNE_PATCH }, () => {
