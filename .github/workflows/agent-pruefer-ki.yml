@@ -9,7 +9,7 @@ name: Agent-Pruefer-KI
 #   des Environments, den Quelllauf der Vorpruefung, dessen Job und Logzeile, den offenen PR und ob dieser Kopf am PR
 #   schon bewertet wurde (scripts/agent-ki-bewertung.mjs vorpruefen, Checkout von main). Jede Abweichung und jede nicht
 #   lesbare Antwort: eine Logzeile "keine-anfrage" mit festem Grund, Exitcode 1, keine Freigabeanfrage.
-# - Job schranke: Environment mit Pflichtpruefer, nur Lesen des Inhalts und Schreibrecht fuer Pull Requests. Schreibt nach der Freigabe die Zeile wie in
+# - Job schranke: Environment mit Pflichtpruefer, nur Lesen des Inhalts und der Issues (Auftragstext fuer die Bewertung) und Schreibrecht fuer Pull Requests. Schreibt nach der Freigabe die Zeile wie in
 #   B2.3a und ruft dann scripts/agent-ki-bewertung.mjs bewerten auf (Schluessel nur in diesem Schritt).
 #   Er laeuft nur im selben Versuch wie ein bestandener Vorjob (Ausgabe versuch). Wird nur er erneut gestartet, traegt
 #   der uebernommene Vorjob den alten Versuch, und der Job wird vor der Freigabeanfrage uebersprungen.
@@ -263,6 +263,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      issues: read
       pull-requests: write
     steps:
       - name: Freigabe protokollieren
